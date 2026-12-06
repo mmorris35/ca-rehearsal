@@ -1,0 +1,13 @@
+[package]
+name = "ca_rehearsal"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+description = "Read-only Microsoft Entra Conditional Access rehearsal and coverage analysis"
+repository = "https://github.com/mmorris35/ca-rehearsal"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
