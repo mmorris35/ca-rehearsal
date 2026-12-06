@@ -1,0 +1,17 @@
+{
+  "description": "Single authentication method modes that are multifactor on their own: the one-method entries of the allowedCombinations of the built-in 'Multifactor authentication' strength (id 00000000-0000-0000-0000-000000000002).",
+  "source": {
+    "context7_library": "/microsoftgraph/microsoft-graph-docs-contrib",
+    "context7_query": "authenticationStrengthPolicy built-in Multifactor authentication allowedCombinations windowsHelloForBusiness fido2 password,microsoftAuthenticatorPush response",
+    "document": "api-reference/v1.0/api/authenticationstrengthroot-list-policies.md (response example)"
+  },
+  "methods": [
+    "windowsHelloForBusiness",
+    "fido2",
+    "x509CertificateMultiFactor",
+    "deviceBasedPush",
+    "temporaryAccessPassOneTime",
+    "temporaryAccessPassMultiUse",
+    "federatedMultiFactor"
+  ]
+}

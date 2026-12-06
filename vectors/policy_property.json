@@ -1,0 +1,1402 @@
+{
+  "description": "Policy-property vectors: one Conditional Access policy in, the answer to 'requires MFA on every sign-in' out. Made-up ids only. Reasons: not_enabled, no_mfa_grant, operator_or_with_other_control, strength_single_factor (with combination), strength_unknown, narrowed (with condition = Graph property path).",
+  "vectors": [
+    {
+      "name": "mfa_all_users_all_apps_yes",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "displayName": "Test policy 1",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": "yes"
+    },
+    {
+      "name": "mfa_and_compliant_device_and_yes",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "displayName": "Test policy 2",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "AND",
+          "builtInControls": [
+            "mfa",
+            "compliantDevice"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": "yes"
+    },
+    {
+      "name": "strength_all_multifactor_expanded_yes",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000003",
+        "displayName": "Test policy 3",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [],
+          "authenticationStrength": {
+            "id": "00000000-0000-0000-0000-000000000020",
+            "displayName": "Test strength 20",
+            "allowedCombinations": [
+              "windowsHelloForBusiness",
+              "fido2",
+              "password,microsoftAuthenticatorPush"
+            ]
+          }
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": "yes"
+    },
+    {
+      "name": "strength_by_id_from_strength_list_yes",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000004",
+        "displayName": "Test policy 4",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [],
+          "authenticationStrength": {
+            "id": "00000000-0000-0000-0000-000000000021",
+            "displayName": "Test strength 21"
+          }
+        },
+        "sessionControls": null
+      },
+      "strengths": [
+        {
+          "id": "00000000-0000-0000-0000-000000000021",
+          "displayName": "Test strength 21",
+          "policyType": "custom",
+          "requirementsSatisfied": "mfa",
+          "allowedCombinations": [
+            "fido2",
+            "password,softwareOath"
+          ]
+        }
+      ],
+      "expect": "yes"
+    },
+    {
+      "name": "all_locations_and_all_platforms_yes",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "displayName": "Test policy 5",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": {
+            "includePlatforms": [
+              "all"
+            ],
+            "excludePlatforms": []
+          },
+          "locations": {
+            "includeLocations": [
+              "All"
+            ],
+            "excludeLocations": []
+          },
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": "yes"
+    },
+    {
+      "name": "report_only_not_enabled",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "displayName": "Test policy 6",
+        "state": "enabledForReportingButNotEnforced",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "not_enabled"
+      }
+    },
+    {
+      "name": "disabled_not_enabled",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000007",
+        "displayName": "Test policy 7",
+        "state": "disabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "not_enabled"
+      }
+    },
+    {
+      "name": "compliant_device_only_no_mfa_grant",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000008",
+        "displayName": "Test policy 8",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "AND",
+          "builtInControls": [
+            "compliantDevice"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "no_mfa_grant"
+      }
+    },
+    {
+      "name": "no_grant_controls_no_mfa_grant",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000009",
+        "displayName": "Test policy 9",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": null,
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "no_mfa_grant"
+      }
+    },
+    {
+      "name": "mfa_or_compliant_device_or_with_other",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000010",
+        "displayName": "Test policy 10",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa",
+            "compliantDevice"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "operator_or_with_other_control"
+      }
+    },
+    {
+      "name": "mfa_or_terms_of_use_or_with_other",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000011",
+        "displayName": "Test policy 11",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [
+            "00000000-0000-0000-0000-000000000030"
+          ]
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "operator_or_with_other_control"
+      }
+    },
+    {
+      "name": "strength_allows_password_alone",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000012",
+        "displayName": "Test policy 12",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [],
+          "authenticationStrength": {
+            "id": "00000000-0000-0000-0000-000000000022",
+            "displayName": "Test strength 22",
+            "allowedCombinations": [
+              "fido2",
+              "password"
+            ]
+          }
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "strength_single_factor",
+        "combination": "password"
+      }
+    },
+    {
+      "name": "strength_allows_sms_alone",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "displayName": "Test policy 13",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [],
+          "authenticationStrength": {
+            "id": "00000000-0000-0000-0000-000000000023",
+            "displayName": "Test strength 23",
+            "allowedCombinations": [
+              "password,sms",
+              "sms"
+            ]
+          }
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "strength_single_factor",
+        "combination": "sms"
+      }
+    },
+    {
+      "name": "strength_id_not_in_list_unknown",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000014",
+        "displayName": "Test policy 14",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [],
+          "authenticationStrength": {
+            "id": "00000000-0000-0000-0000-000000000024",
+            "displayName": "Test strength 24"
+          }
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "strength_unknown"
+      }
+    },
+    {
+      "name": "sign_in_risk_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000015",
+        "displayName": "Test policy 15",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [
+            "high",
+            "medium"
+          ],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "signInRiskLevels"
+      }
+    },
+    {
+      "name": "user_risk_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000016",
+        "displayName": "Test policy 16",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [
+            "high"
+          ],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "userRiskLevels"
+      }
+    },
+    {
+      "name": "trusted_locations_excluded_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000017",
+        "displayName": "Test policy 17",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": {
+            "includeLocations": [
+              "All"
+            ],
+            "excludeLocations": [
+              "AllTrusted"
+            ]
+          },
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "locations.excludeLocations"
+      }
+    },
+    {
+      "name": "named_location_only_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000018",
+        "displayName": "Test policy 18",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": {
+            "includeLocations": [
+              "00000000-0000-0000-0000-000000000040"
+            ],
+            "excludeLocations": []
+          },
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "locations.includeLocations"
+      }
+    },
+    {
+      "name": "browser_only_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000019",
+        "displayName": "Test policy 19",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "browser"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "clientAppTypes"
+      }
+    },
+    {
+      "name": "windows_only_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000020",
+        "displayName": "Test policy 20",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": {
+            "includePlatforms": [
+              "windows"
+            ],
+            "excludePlatforms": []
+          },
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "platforms.includePlatforms"
+      }
+    },
+    {
+      "name": "ios_excluded_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000021",
+        "displayName": "Test policy 21",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": {
+            "includePlatforms": [
+              "all"
+            ],
+            "excludePlatforms": [
+              "iOS"
+            ]
+          },
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "platforms.excludePlatforms"
+      }
+    },
+    {
+      "name": "device_filter_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000022",
+        "displayName": "Test policy 22",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": {
+            "deviceFilter": {
+              "mode": "exclude",
+              "rule": "device.isCompliant -eq True"
+            }
+          }
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "devices.deviceFilter"
+      }
+    },
+    {
+      "name": "excluded_application_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000023",
+        "displayName": "Test policy 23",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [
+              "00000000-0000-0000-0000-000000000050"
+            ],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "applications.excludeApplications"
+      }
+    },
+    {
+      "name": "user_action_only_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000024",
+        "displayName": "Test policy 24",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [],
+            "excludeApplications": [],
+            "includeUserActions": [
+              "urn:user:registersecurityinfo"
+            ]
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "applications.includeUserActions"
+      }
+    },
+    {
+      "name": "excluded_role_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000025",
+        "displayName": "Test policy 25",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeRoles": [
+              "00000000-0000-0000-0000-000000000060"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "users.excludeRoles"
+      }
+    },
+    {
+      "name": "excluded_guests_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000026",
+        "displayName": "Test policy 26",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeGuestsOrExternalUsers": {
+              "guestOrExternalUserTypes": "internalGuest,b2bCollaborationGuest",
+              "externalTenants": null
+            }
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "users.excludeGuestsOrExternalUsers"
+      }
+    },
+    {
+      "name": "excluded_guests_keyword_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000027",
+        "displayName": "Test policy 27",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [
+              "GuestsOrExternalUsers"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "users.excludeGuestsOrExternalUsers"
+      }
+    },
+    {
+      "name": "single_application_narrowed",
+      "policy": {
+        "id": "00000000-0000-0000-0000-000000000028",
+        "displayName": "Test policy 28",
+        "state": "enabled",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "excludeGroups": [
+              "00000000-0000-0000-0000-000000000090"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "00000000-0000-0000-0000-000000000051"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "platforms": null,
+          "locations": null,
+          "devices": null
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "strengths": [],
+      "expect": {
+        "no": "narrowed",
+        "condition": "applications.includeApplications"
+      }
+    }
+  ]
+}

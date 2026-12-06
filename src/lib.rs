@@ -6,6 +6,9 @@
 //!   "ready to enforce" verdict;
 //! - coverage: what every account meets across device, platform, client and network cases.
 
+pub mod mfa;
+pub mod policy;
+
 /// The report schema version this library writes.
 pub const SCHEMA_VERSION: u32 = 0;
 
