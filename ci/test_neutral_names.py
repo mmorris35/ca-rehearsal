@@ -39,6 +39,16 @@ class Twins(unittest.TestCase):
         for text in ("Acme Widget", "acme-widget", "AcmeWidget", "the acme_widget cli"):
             self.assertEqual(self.hits(text), ["multi"], text)
 
+    def test_a_word_glued_into_an_identifier_is_refused(self):
+        # Mutant: drop the case and digit boundary split (match whole tokens only) fails here.
+        for text in ("ZorkPolicy", "ZORKBuddy", "zork2", "fetchZork", "let zork_count = 1"):
+            self.assertEqual(self.hits(text), ["word"], text)
+
+    def test_ordinary_words_that_contain_a_word_still_pass(self):
+        # Mutant: substring matching inside a sub-token fails here.
+        for text in ("bezorkle", "Zorkish", "BEZORKLE"):
+            self.assertEqual(self.hits(text), [], text)
+
     def test_invisible_formatting_characters_do_not_hide_a_name(self):
         # Mutant: skip the Cf strip (a zero-width joiner splits the word) fails here.
         self.assertEqual(self.hits("zo‍r​k"), ["word"])

@@ -27,9 +27,30 @@ LIST = "ci/denylist.sha256"
 SELF = {LIST}
 
 
-def norm(text):
-    text = unicodedata.normalize("NFKC", text).lower()
+def clean(text):
+    """NFKC and invisible formatting (Cf) characters removed; case kept."""
+    text = unicodedata.normalize("NFKC", text)
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def norm(text):
+    return clean(text).lower()
+
+
+# Sub-token boundaries inside one token, found BEFORE lowercasing: lower-to-upper (fetchFoo), an
+# upper run before an upper-lower pair (FOOBuddy), and letter-digit changes (foo2).
+BOUNDARY = re.compile(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def word_tokens(text):
+    """Whole tokens and their sub-tokens, lowercased."""
+    out = []
+    for token in re.findall(r"[^\W_]+", clean(text)):
+        out.append(token.lower())
+        parts = BOUNDARY.split(token)
+        if len(parts) > 1:
+            out.extend(part.lower() for part in parts if part)
+    return out
 
 
 def h(text):
@@ -55,9 +76,8 @@ def load(path=LIST):
 def hits_in(text, words, multi):
     found = []
     t = norm(text)
-    for token in re.findall(r"[^\W_]+", t):
-        if h(token) in words:
-            found.append("word")
+    if any(h(token) in words for token in word_tokens(text)):
+        found.append("word")
     letters = "".join(ch for ch in t if ch.isalpha())
     for length, digests in multi.items():
         for i in range(0, max(0, len(letters) - length + 1)):
@@ -94,6 +114,7 @@ def main(argv):
             try:
                 content = open(path, encoding="utf-8").read()
             except (UnicodeDecodeError, IsADirectoryError):
+                print(f"SKIPPED {path}: not UTF-8 text (only its file name was checked)")
                 continue
             for n, line in enumerate(content.splitlines(), 1):
                 bad += [f"{path}:{n}: {k}" for k in hits_in(line, words, multi)]
