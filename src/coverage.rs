@@ -30,6 +30,15 @@ pub const COMBINATION: &str = "Conditional Access evaluates every applicable ena
 together: every grant must be satisfied, and a block in any applicable policy blocks. Report-only \
 policies are evaluated and never enforced.";
 
+/// The note a report carries when the users read is unavailable.
+pub const USERS_NOT_READ: &str =
+    "users read unavailable: no user is listed and the whole matrix is not evaluated";
+
+/// The note a report carries when a role may be held through a group.
+pub const ROLES_THROUGH_GROUPS: &str = "some roles are assigned through a group: the docs don't \
+confirm that Conditional Access counts them as active, so cells that depend on them are not \
+evaluated";
+
 /// The note a report carries when the eligible-role read is not complete.
 pub const ELIGIBLE_NOT_READ: &str = "eligible roles not read: activated rows not computed";
 
@@ -89,6 +98,15 @@ pub struct GroupRead {
     #[serde(default)]
     pub direct_members: Vec<String>,
     pub read: ReadStatus,
+    /// Transitive members that are not users (devices, service principals, contacts, groups):
+    /// dropped, and counted here so the report can say so.
+    // doc: /microsoftgraph/microsoft-graph-docs-contrib | group List transitiveMembers permissions delegated GroupMember.Read.All Directory.Read.All returns users devices service principals @odata.type microsoft.graph.user cast | a group's members can be users, groups, devices, service principals and contacts; each member carries @odata.type
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub non_user_members_dropped: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A directory role's name, by role template id.
@@ -121,6 +139,25 @@ pub struct RoleAssignment {
     pub directory_scope_id: Option<String>,
 }
 
+/// A role assignment that may reach a user through a group: either the principal is a group (a
+/// role-assignable group), or the principal is a user whose assignment the read marks as not
+/// direct. The docs don't confirm that Conditional Access counts such a role as "actively
+/// assigned", so a cell that depends on one is not evaluated.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | List roleAssignmentScheduleInstances directory active assignments permissions RoleAssignmentSchedule.Read.Directory RoleManagement.Read.Directory assignmentType Assigned Activated memberType Direct Group Inherited | principalId is a user, group or service principal; memberType says how the assignment is inherited: Inherited, Direct or Group
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRoleAssignment {
+    pub principal_id: String,
+    pub role_template_id: String,
+    pub kind: AssignmentKind,
+    /// The group whose members hold the role; `None` when the principal is a user whose
+    /// assignment comes through a group the read does not name.
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub directory_scope_id: Option<String>,
+}
+
 /// A named location, for its name and trusted flag.
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | namedLocation ipNamedLocation isTrusted countryNamedLocation displayName id conditional access named locations | named locations have id and displayName; IP named locations carry isTrusted
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +168,26 @@ pub struct NamedLocation {
     pub display_name: String,
     #[serde(default)]
     pub is_trusted: Option<bool>,
+    /// The Graph type, `#microsoft.graph.ipNamedLocation` or
+    /// `#microsoft.graph.countryNamedLocation`, when the read gave it.
+    // doc: /microsoftgraph/microsoft-graph-docs-contrib | List namedLocations permissions Policy.Read.All GET /identity/conditionalAccess/namedLocations countryNamedLocation countriesAndRegions includeUnknownCountriesAndRegions ipNamedLocation ipRanges | named locations are listed as ipNamedLocation or countryNamedLocation objects; a country location lists its countriesAndRegions
+    #[serde(
+        default,
+        rename = "@odata.type",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub odata_type: Option<String>,
+    /// The countries and regions of a country named location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countries_and_regions: Option<Vec<String>>,
+}
+
+impl NamedLocation {
+    /// Whether this is a country named location.
+    pub fn is_country(&self) -> bool {
+        self.odata_type.as_deref() == Some("#microsoft.graph.countryNamedLocation")
+            || self.countries_and_regions.is_some()
+    }
 }
 
 /// Everything the coverage view reads. Service principals are out of scope.
@@ -148,6 +205,9 @@ pub struct TenantSnapshot {
     pub roles: Vec<RoleName>,
     #[serde(default)]
     pub role_assignments: Vec<RoleAssignment>,
+    /// Role assignments that reach users through a group (see [`GroupRoleAssignment`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_role_assignments: Vec<GroupRoleAssignment>,
     pub reads: Reads,
     /// Object ids the operator marks as intended exceptions.
     #[serde(default)]
@@ -172,6 +232,16 @@ pub enum Missing {
     },
     ActiveRoles,
     EligibleRoles,
+    /// The user may hold the role through a group; the docs don't confirm that this counts as an
+    /// active assignment for Conditional Access.
+    RoleThroughGroup {
+        #[serde(rename = "roleId")]
+        role_id: String,
+        #[serde(rename = "roleName")]
+        role_name: String,
+        #[serde(rename = "principalId")]
+        principal_id: String,
+    },
     /// A policy member under `conditions.users` (or the policy root) the matcher does not
     /// evaluate.
     Member {
@@ -563,6 +633,10 @@ pub struct Header {
     pub activated_pairs_with_listed_exception: usize,
     pub at_rest_rows: usize,
     pub activated_rows: usize,
+    /// True when the users read is unavailable: no user is listed and the whole matrix is not
+    /// evaluated (nothing is guessed).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub matrix_not_evaluated: bool,
 }
 
 /// The coverage view.
@@ -650,6 +724,7 @@ struct Directory<'a> {
     role_names: BTreeMap<&'a str, &'a str>,
     active: BTreeMap<&'a str, BTreeSet<&'a str>>,
     eligible: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    group_roles: Vec<&'a GroupRoleAssignment>,
     exceptions: BTreeSet<&'a str>,
 }
 
@@ -680,6 +755,11 @@ impl<'a> Directory<'a> {
                 .collect(),
             active,
             eligible,
+            group_roles: snapshot
+                .group_role_assignments
+                .iter()
+                .filter(|a| !a.directory_scope_id.as_deref().is_some_and(|s| s != "/"))
+                .collect(),
             exceptions: snapshot.exceptions.iter().map(String::as_str).collect(),
         }
     }
@@ -762,6 +842,23 @@ impl<'a> Directory<'a> {
                 id: role.to_string(),
                 name: self.role_name(role),
             });
+        }
+        // A role that may come through a group: not confirmed to count, so not evaluated.
+        for a in &self.group_roles {
+            if a.role_template_id != role || (a.kind == AssignmentKind::Eligible && !activated) {
+                continue;
+            }
+            let reaches = match &a.group_id {
+                Some(group) => !matches!(self.group_member(group, user), Tri::No),
+                None => a.principal_id == user,
+            };
+            if reaches {
+                return Tri::Unknown(Missing::RoleThroughGroup {
+                    role_id: role.to_string(),
+                    role_name: self.role_name(role),
+                    principal_id: a.principal_id.clone(),
+                });
+            }
         }
         if self.snapshot.reads.active_roles != ReadStatus::Complete {
             return Tri::Unknown(Missing::ActiveRoles);
@@ -1044,6 +1141,7 @@ pub fn coverage(
             .filter(|e| e.state == PolicyStateName::ReportOnly)
             .count(),
         disabled_policies: policies.iter().filter(|e| !e.mapped).count(),
+        matrix_not_evaluated: snapshot.reads.users == ReadStatus::Unavailable,
         ..Header::default()
     };
     let mut user_entries = Vec::new();
@@ -1184,11 +1282,12 @@ fn notes(dir: &Directory) -> Vec<String> {
         ReadStatus::Partial => "partial",
         _ => "unavailable",
     };
-    if reads.users != ReadStatus::Complete {
-        out.push(format!(
-            "users read {}: users that were not read are not listed",
-            word(reads.users)
-        ));
+    match reads.users {
+        ReadStatus::Complete => {}
+        ReadStatus::Partial => out.push(
+            "users read partial: users that were not read are not listed".to_string(),
+        ),
+        ReadStatus::Unavailable => out.push(USERS_NOT_READ.to_string()),
     }
     if reads.active_roles != ReadStatus::Complete {
         out.push(format!(
@@ -1224,6 +1323,19 @@ fn notes(dir: &Directory) -> Vec<String> {
             )),
             None => out.push(format!("members of group {} not read", dir.group_name(g))),
         }
+    }
+    for g in &dir.snapshot.groups {
+        if g.non_user_members_dropped > 0 {
+            out.push(format!(
+                "group {}: {} members that are not users (devices, service principals, contacts \
+                 or groups) are not counted",
+                dir.group_name(&g.id),
+                g.non_user_members_dropped
+            ));
+        }
+    }
+    if !dir.group_roles.is_empty() {
+        out.push(ROLES_THROUGH_GROUPS.to_string());
     }
     out
 }

@@ -5,6 +5,7 @@
 //! `key = "text"` or `key = ["text", ...]` on one line. Anything else is an error that names the
 //! line, so a file is never half read.
 
+use crate::coverage::NamedLocation;
 use crate::signin::{BrowserFamily, DeviceState, SignInCase};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -40,6 +41,15 @@ pub struct CaseSpec {
     pub location: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<BrowserFamily>,
+    /// For a case from a country named location: the countries and regions it lists (the
+    /// sign-in comes from one of them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub countries: Vec<String>,
+    /// True for a case from outside every named location the tenant has (built by
+    /// [`tenant_cases`] from a complete named-locations read). It names no location and is not
+    /// kind-only, so a policy that names a specific named location is decided for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside_named_locations: bool,
 }
 
 /// An error in a case file, with its 1-based line.
@@ -276,7 +286,158 @@ fn spec(values: Vec<Option<String>>) -> CaseSpec {
         application: get(4),
         location: values[5].clone(),
         browser,
+        countries: Vec::new(),
+        outside_named_locations: false,
     }
+}
+
+/// The tenant's case count passed the cap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooManyCases {
+    pub cases: usize,
+    pub max: usize,
+    pub named_locations: usize,
+    /// Cases per named location (and for the outside set).
+    pub per_location: usize,
+}
+
+impl fmt::Display for TooManyCases {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the tenant gives {} sign-in cases ({} per named location for {} named locations, \
+             the same for the set outside every named location, plus the compliant network \
+             cases), more than the cap of {}",
+            self.cases, self.per_location, self.named_locations, self.max
+        )
+    }
+}
+
+impl std::error::Error for TooManyCases {}
+
+fn device_word(d: DeviceState) -> &'static str {
+    match d {
+        DeviceState::Compliant => "compliant",
+        DeviceState::ManagedNotCompliant => "managedNotCompliant",
+        DeviceState::Unmanaged => "unmanaged",
+    }
+}
+
+fn network_word(n: NetworkKind) -> &'static str {
+    match n {
+        NetworkKind::CompliantNetwork => "compliantNetwork",
+        NetworkKind::TrustedNamedLocation => "trustedNamedLocation",
+        NetworkKind::Other => "other",
+    }
+}
+
+fn browser_word(b: BrowserFamily) -> &'static str {
+    match b {
+        BrowserFamily::Microsoft => "microsoft",
+        BrowserFamily::ListedOther => "listedOther",
+        BrowserFamily::Unlisted => "unlisted",
+    }
+}
+
+/// Whether two cases have the same device, platform, client, application and browser.
+fn same_dimensions(a: &CaseSpec, b: &CaseSpec) -> bool {
+    a.device == b.device
+        && a.platform == b.platform
+        && a.client == b.client
+        && a.application == b.application
+        && a.browser == b.browser
+}
+
+/// One case with the dimensions of `d`, from `place` (`location=<id>` or
+/// `outsideNamedLocations`).
+fn placed(d: &CaseSpec, network: NetworkKind, place: &str) -> CaseSpec {
+    let mut id = format!(
+        "{}/{}/{}/{}/{}/{place}",
+        device_word(d.device),
+        d.platform,
+        d.client,
+        network_word(network),
+        d.application
+    );
+    if let Some(b) = d.browser {
+        id.push_str("/browser=");
+        id.push_str(browser_word(b));
+    }
+    CaseSpec {
+        id,
+        device: d.device,
+        platform: d.platform.clone(),
+        client: d.client.clone(),
+        network,
+        application: d.application.clone(),
+        location: None,
+        browser: d.browser,
+        countries: Vec::new(),
+        outside_named_locations: false,
+    }
+}
+
+/// The cases for a tenant: one case set per named location (naming its id, and for a country
+/// location its countries) and one set from outside every named location, each with the device,
+/// platform, client, application and browser dimensions of `base`. Base cases through the
+/// compliant network, and base cases that already name a location, are kept as written.
+///
+/// A case from a named location comes from that location and no other: it is trusted when the
+/// location is marked trusted (only IP named locations carry the flag). When the
+/// named-locations read is not complete, the outside set stays kind-only, because the sign-in
+/// might come from a named location that was not read.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | namedLocation ipNamedLocation isTrusted countryNamedLocation displayName id conditional access named locations | a named location is an IP range list or a set of countries and regions; isTrusted is a flag on IP named locations
+// doc: /microsoftdocs/entra-docs | network location condition any network or location all trusted networks and locations all compliant network locations selected networks | selected locations match when the user connects from one of them; All trusted networks and locations covers locations marked trusted
+pub fn tenant_cases(
+    base: &[CaseSpec],
+    locations: &[NamedLocation],
+    locations_complete: bool,
+    max: usize,
+) -> Result<Vec<CaseSpec>, TooManyCases> {
+    let mut dims: Vec<&CaseSpec> = Vec::new();
+    let mut kept: Vec<CaseSpec> = Vec::new();
+    for c in base {
+        if c.location.is_some() || c.network == NetworkKind::CompliantNetwork {
+            kept.push(c.clone());
+        } else if !dims.iter().any(|d| same_dimensions(d, c)) {
+            dims.push(c);
+        }
+    }
+    let mut sorted: Vec<&NamedLocation> = locations.iter().collect();
+    sorted.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted.dedup_by(|a, b| a.id == b.id);
+    let total = dims.len() * (sorted.len() + 1) + kept.len();
+    if total > max {
+        return Err(TooManyCases {
+            cases: total,
+            max,
+            named_locations: sorted.len(),
+            per_location: dims.len(),
+        });
+    }
+    let mut out = Vec::with_capacity(total);
+    for loc in &sorted {
+        let network = if loc.is_trusted == Some(true) {
+            NetworkKind::TrustedNamedLocation
+        } else {
+            NetworkKind::Other
+        };
+        for d in &dims {
+            let mut c = placed(d, network, &format!("location={}", loc.id));
+            c.location = Some(loc.id.clone());
+            if loc.is_country() {
+                c.countries = loc.countries_and_regions.clone().unwrap_or_default();
+            }
+            out.push(c);
+        }
+    }
+    for d in &dims {
+        let mut c = placed(d, NetworkKind::Other, "outsideNamedLocations");
+        c.outside_named_locations = locations_complete;
+        out.push(c);
+    }
+    out.extend(kept);
+    Ok(out)
 }
 
 impl CaseSpec {
@@ -303,7 +464,7 @@ impl CaseSpec {
             device_attributes: None,
             join_type: None,
             browser: self.browser,
-            location_kind_only: self.location.is_none(),
+            location_kind_only: self.location.is_none() && !self.outside_named_locations,
         }
     }
 }
@@ -365,5 +526,77 @@ mod tests {
         assert!(s.location_kind_only);
         c.location = Some("00000000-0000-0000-0000-000000000070".into());
         assert!(!c.sign_in_case().location_kind_only);
+    }
+
+    fn location(id: &str, trusted: Option<bool>, countries: Option<&[&str]>) -> NamedLocation {
+        NamedLocation {
+            id: id.into(),
+            display_name: format!("Location {id}"),
+            is_trusted: trusted,
+            odata_type: Some(
+                if countries.is_some() {
+                    "#microsoft.graph.countryNamedLocation"
+                } else {
+                    "#microsoft.graph.ipNamedLocation"
+                }
+                .into(),
+            ),
+            countries_and_regions: countries.map(|c| c.iter().map(|x| x.to_string()).collect()),
+        }
+    }
+
+    #[test]
+    fn tenant_cases_name_each_location_and_the_outside_set() {
+        let ip = "00000000-0000-4000-8000-000000000a01";
+        let country = "00000000-0000-4000-8000-000000000a02";
+        let locs = [
+            location(country, None, Some(&["ZZ"])),
+            location(ip, Some(true), None),
+        ];
+        let cases = tenant_cases(&default_cases(), &locs, true, 10_000).unwrap();
+        // 35 distinct device, platform and client combinations per place, three places, plus
+        // the two compliant network cases kept as written.
+        assert_eq!(cases.len(), 35 * 3 + 2);
+        let at_ip: Vec<_> = cases
+            .iter()
+            .filter(|c| c.location.as_deref() == Some(ip))
+            .collect();
+        assert_eq!(at_ip.len(), 35);
+        assert!(at_ip
+            .iter()
+            .all(|c| c.network == NetworkKind::TrustedNamedLocation));
+        let at_country: Vec<_> = cases
+            .iter()
+            .filter(|c| c.location.as_deref() == Some(country))
+            .collect();
+        assert_eq!(at_country.len(), 35);
+        assert!(at_country
+            .iter()
+            .all(|c| c.countries == ["ZZ"] && c.network == NetworkKind::Other));
+        let outside: Vec<_> = cases.iter().filter(|c| c.outside_named_locations).collect();
+        assert_eq!(outside.len(), 35);
+        assert!(outside.iter().all(|c| {
+            let s = c.sign_in_case();
+            s.location.is_none() && !s.location_kind_only && s.trusted_location == Some(false)
+        }));
+        let mut ids = BTreeSet::new();
+        assert!(cases.iter().all(|c| ids.insert(c.id.clone())));
+    }
+
+    #[test]
+    fn tenant_cases_stay_kind_only_outside_when_locations_were_not_all_read() {
+        let cases = tenant_cases(&default_cases(), &[], false, 10_000).unwrap();
+        assert_eq!(cases.len(), 37);
+        assert!(cases.iter().all(|c| c.sign_in_case().location_kind_only));
+    }
+
+    #[test]
+    fn tenant_cases_refuse_past_the_cap() {
+        let locs = [location("00000000-0000-4000-8000-000000000a01", None, None)];
+        let err = tenant_cases(&default_cases(), &locs, true, 71).unwrap_err();
+        assert_eq!(err.cases, 72);
+        assert_eq!(err.max, 71);
+        assert!(err.to_string().contains("more than the cap of 71"));
+        assert!(tenant_cases(&default_cases(), &locs, true, 72).is_ok());
     }
 }

@@ -1,6 +1,8 @@
 //! Read-only Microsoft Entra Conditional Access rehearsal and coverage analysis.
 //!
-//! The library does no I/O: callers pass parsed tenant snapshots and get report data back.
+//! The library does no I/O: callers pass parsed tenant snapshots and get report data back. The
+//! command-line binary (`src/bin/ca-rehearsal/`) does the sign-in, the Graph reads and the file
+//! writes.
 //! Views:
 //! - coverage ([`coverage::coverage`]): every user against every policy (the users x policies
 //!   matrix) and against every sign-in case (the users x cases outcome map), with a trace per
@@ -28,7 +30,7 @@ pub mod sha256;
 pub mod signin;
 pub mod strength;
 
-pub use cases::{default_cases, parse_cases, CaseSpec, NetworkKind};
+pub use cases::{default_cases, parse_cases, tenant_cases, CaseSpec, NetworkKind, TooManyCases};
 pub use coverage::{coverage, CoverageReport, TenantSnapshot};
 
 pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
