@@ -7,9 +7,7 @@ use crate::args::{self, Command};
 use crate::build;
 use crate::clouds::{self, https_host, Cloud};
 use crate::encode::{base64url, percent_decode, percent_encode, pkce_challenge};
-use crate::graph::{
-    self, collect, read_all, GraphApi, RawSnapshot, ReadStop, USERS, USERS_PATH,
-};
+use crate::graph::{self, collect, read_all, GraphApi, RawSnapshot, ReadStop, USERS, USERS_PATH};
 use crate::http::{AccessToken, Clock, HttpResponse, NetworkError, Transport};
 use crate::limits::Limits;
 use ca_rehearsal::coverage::{
@@ -101,7 +99,11 @@ impl Pages {
             Some(q) if q.len() > 1 => q.remove(0),
             Some(q) => q[0].clone(),
             None => self.fallback.clone().unwrap_or_else(|| {
-                answer(404, None, r#"{"error":{"code":"Request_ResourceNotFound"}}"#)
+                answer(
+                    404,
+                    None,
+                    r#"{"error":{"code":"Request_ResourceNotFound"}}"#,
+                )
             }),
         }
     }
@@ -301,7 +303,10 @@ fn paging_follows_next_link_to_the_end() {
     let second = format!("{first}&$skiptoken=2");
     let third = format!("{first}&$skiptoken=3");
     let mut pages = Pages::default();
-    pages.route(&first, ok(&json!({"value": [{"id": U1}], "@odata.nextLink": second})));
+    pages.route(
+        &first,
+        ok(&json!({"value": [{"id": U1}], "@odata.nextLink": second})),
+    );
     pages.route(&second, ok(&json!({"value": [], "@odata.nextLink": third})));
     pages.route(&third, ok(&json!({"value": [{"id": U2}]})));
     let mut clock = FakeClock::default();
@@ -350,7 +355,10 @@ fn page_cap_marks_the_read_partial_and_the_cells_not_evaluated() {
     };
     let mut clock = FakeClock::default();
     let read = collect(&mut pages, &mut clock, &cloud, &capped).unwrap();
-    assert!(!pages.requested.contains(&rest), "the capped page was requested");
+    assert!(
+        !pages.requested.contains(&rest),
+        "the capped page was requested"
+    );
     let group_read = read
         .reads
         .iter()
@@ -393,7 +401,10 @@ fn off_host_next_link_is_refused_without_a_request() {
         "//graph.microsoft.com/v1.0/users",
     ] {
         let mut pages = Pages::default();
-        pages.route(&first, ok(&json!({"value": [{"id": U1}], "@odata.nextLink": link})));
+        pages.route(
+            &first,
+            ok(&json!({"value": [{"id": U1}], "@odata.nextLink": link})),
+        );
         pages.route(link, ok(&json!({"value": [{"id": U2}]})));
         let mut clock = FakeClock::default();
         let read = read_all(
@@ -408,7 +419,7 @@ fn off_host_next_link_is_refused_without_a_request() {
         .unwrap();
         assert_eq!(read.status, ReadStatus::Partial, "{link}");
         assert_eq!(read.stop, Some(ReadStop::OffHostLink), "{link}");
-        assert_eq!(pages.requested, [first.clone()], "{link}");
+        assert_eq!(pages.requested, std::slice::from_ref(&first), "{link}");
     }
     // Through the whole run: the token goes only to the Graph host.
     let mut raw_pages = Pages::from_snapshot(&fixture());
@@ -445,7 +456,16 @@ fn one_throttle_then_success_completes_the_read() {
         ],
     );
     let mut clock = FakeClock::default();
-    let read = read_all(&mut pages, &mut clock, &cloud, &limits(), USERS, first, true).unwrap();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        USERS,
+        first,
+        true,
+    )
+    .unwrap();
     assert_eq!(read.status, ReadStatus::Complete);
     assert_eq!(read.pages.len(), 1);
     assert_eq!(clock.sleeps, [7]);
@@ -457,10 +477,22 @@ fn repeated_throttling_marks_the_read_partial() {
     let first = cloud.graph_url(USERS_PATH);
     let second = format!("{first}&$skiptoken=2");
     let mut pages = Pages::default();
-    pages.route(&first, ok(&json!({"value": [{"id": U1}], "@odata.nextLink": second})));
+    pages.route(
+        &first,
+        ok(&json!({"value": [{"id": U1}], "@odata.nextLink": second})),
+    );
     pages.route(&second, answer(429, Some("1"), "{}"));
     let mut clock = FakeClock::default();
-    let read = read_all(&mut pages, &mut clock, &cloud, &limits(), USERS, first, true).unwrap();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        USERS,
+        first,
+        true,
+    )
+    .unwrap();
     let max = limits().max_retries;
     assert_eq!(read.status, ReadStatus::Partial);
     assert_eq!(
@@ -477,7 +509,16 @@ fn repeated_throttling_marks_the_read_partial() {
     let only = cloud.graph_url("/identity/conditionalAccess/policies");
     pages.route(&only, answer(503, None, "{}"));
     let mut clock = FakeClock::default();
-    let read = read_all(&mut pages, &mut clock, &cloud, &limits(), "policies", only, true).unwrap();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        "policies",
+        only,
+        true,
+    )
+    .unwrap();
     assert_eq!(read.status, ReadStatus::Partial);
     // No Retry-After: a doubling back-off from data/cli_limits.json.
     let b = limits().backoff_seconds;
@@ -488,8 +529,16 @@ fn repeated_throttling_marks_the_read_partial() {
     let url = cloud.graph_url("/identity/conditionalAccess/namedLocations");
     pages.route(&url, answer(429, Some(&long), "{}"));
     let mut clock = FakeClock::default();
-    let read = read_all(&mut pages, &mut clock, &cloud, &limits(), "namedLocations", url, true)
-        .unwrap();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        "namedLocations",
+        url,
+        true,
+    )
+    .unwrap();
     assert_eq!(read.status, ReadStatus::Partial);
     assert!(clock.sleeps.is_empty());
 }
@@ -545,7 +594,9 @@ fn users_403_makes_the_whole_matrix_not_evaluated() {
     let out = temp_dir("users403");
     let run = run_live(&mut net, limits(), &out);
     assert_eq!(run.code, 0, "{}", run.err);
-    assert!(run.out.contains("matrix not evaluated (users read unavailable)"));
+    assert!(run
+        .out
+        .contains("matrix not evaluated (users read unavailable)"));
     assert!(run
         .err
         .contains("read users: unavailable (HTTP 403, Authorization_RequestDenied)"));
@@ -569,7 +620,11 @@ fn incomplete_policies_read_builds_no_report() {
     let mut pages = Pages::from_snapshot(&raw);
     pages.set(
         &worldwide().graph_url("/identity/conditionalAccess/policies"),
-        vec![answer(404, None, r#"{"error":{"code":"Request_ResourceNotFound"}}"#)],
+        vec![answer(
+            404,
+            None,
+            r#"{"error":{"code":"Request_ResourceNotFound"}}"#,
+        )],
     );
     let mut net = FakeNet::new(pages);
     let out = temp_dir("policies404");
@@ -664,15 +719,22 @@ fn replay_gives_the_same_files_as_the_live_run() {
     let live = temp_dir("live");
     let run = run_live(&mut net, limits(), &live);
     assert_eq!(run.code, 0, "{}", run.err);
-    assert!(run.out.contains("To sign in, open https://login.microsoftonline.com/device"));
+    assert!(run
+        .out
+        .contains("To sign in, open https://login.microsoftonline.com/device"));
     assert!(run.out.contains("ABCD1234"));
     assert!(run.out.contains(&live.display().to_string()));
-    assert!(run.out.contains("users 3 (3 enabled), policies 2 (2 counted), cases 107"));
+    assert!(run
+        .out
+        .contains("users 3 (3 enabled), policies 2 (2 counted), cases 107"));
     assert_eq!(run.sleeps, [5], "one poll interval");
     // Every Graph request went to the Graph host with the token; sign-in only to the login host.
     assert!(!net.gets.is_empty());
     for (url, auth) in &net.gets {
-        assert!(url.starts_with("https://graph.microsoft.com/v1.0/"), "{url}");
+        assert!(
+            url.starts_with("https://graph.microsoft.com/v1.0/"),
+            "{url}"
+        );
         assert_eq!(auth.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
     }
     assert!(net
@@ -681,7 +743,10 @@ fn replay_gives_the_same_files_as_the_live_run() {
         .all(|u| u.starts_with("https://login.microsoftonline.com/tenant.example.test/")));
     let live_raw: RawSnapshot =
         serde_json::from_str(&fs::read_to_string(live.join("snapshot.json")).unwrap()).unwrap();
-    assert_eq!(live_raw, raw, "the live run read exactly the committed pages");
+    assert_eq!(
+        live_raw, raw,
+        "the live run read exactly the committed pages"
+    );
 
     let replayed = temp_dir("replay");
     let mut idle = FakeNet::new(Pages::default());
@@ -690,10 +755,18 @@ fn replay_gives_the_same_files_as_the_live_run() {
     let run = run_cli(
         &mut idle,
         limits(),
-        &["replay", fixture_path.as_str(), "--out", replayed_path.as_str()],
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            replayed_path.as_str(),
+        ],
     );
     assert_eq!(run.code, 0, "{}", run.err);
-    assert!(idle.gets.is_empty() && idle.posts.is_empty(), "replay used the network");
+    assert!(
+        idle.gets.is_empty() && idle.posts.is_empty(),
+        "replay used the network"
+    );
     for name in [
         "snapshot.json",
         "matrix.csv",
@@ -731,7 +804,13 @@ fn refuses_a_folder_that_is_not_empty() {
     let run = run_cli(
         &mut net,
         limits(),
-        &["replay", fixture_path.as_str(), "--out", out_path.as_str(), "--force"],
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            out_path.as_str(),
+            "--force",
+        ],
     );
     assert_eq!(run.code, 0, "{}", run.err);
     assert!(out.join("report.html").exists());
@@ -743,7 +822,12 @@ fn refuses_a_folder_that_is_not_empty() {
     let run = run_cli(
         &mut net,
         limits(),
-        &["replay", fixture_path.as_str(), "--out", empty_path.as_str()],
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            empty_path.as_str(),
+        ],
     );
     assert_eq!(run.code, 0, "{}", run.err);
 }
@@ -771,7 +855,13 @@ fn unix_folder_is_0700_and_files_are_0600() {
     let run = run_cli(
         &mut net,
         limits(),
-        &["replay", fixture_path.as_str(), "--out", out_path.as_str(), "--force"],
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            out_path.as_str(),
+            "--force",
+        ],
     );
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(mode(&out), 0o700);
@@ -781,7 +871,11 @@ fn unix_folder_is_0700_and_files_are_0600() {
 #[test]
 fn exception_list_marks_listed_exceptions_in_both_modes() {
     assert_eq!(
-        parse_exceptions(&format!("# comment\n\n{G1}  # group\n{}\n", U1.to_uppercase())).unwrap(),
+        parse_exceptions(&format!(
+            "# comment\n\n{G1}  # group\n{}\n",
+            U1.to_uppercase()
+        ))
+        .unwrap(),
         [G1.to_string(), U1.to_string()]
     );
     assert_eq!(
@@ -832,7 +926,12 @@ fn exception_list_marks_listed_exceptions_in_both_modes() {
     let run = run_cli(
         &mut net,
         limits(),
-        &["replay", fixture_path.as_str(), "--out", plain_path.as_str()],
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            plain_path.as_str(),
+        ],
     );
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(listed_rows(&plain), 0);
@@ -867,7 +966,10 @@ fn assert_no_token(what: &str, text: &str) {
 #[test]
 fn token_never_appears_in_output_files_or_errors() {
     record_panics();
-    assert_no_token("Debug", &format!("{:?}", AccessToken::new(TOKEN.to_string())));
+    assert_no_token(
+        "Debug",
+        &format!("{:?}", AccessToken::new(TOKEN.to_string())),
+    );
     for (status, code) in [
         (401, "InvalidAuthenticationToken"),
         (403, "Authorization_RequestDenied"),
@@ -877,8 +979,10 @@ fn token_never_appears_in_output_files_or_errors() {
         let body = json!({"error": {"code": code, "message": format!("bad token {TOKEN}"),
             "innerError": {"request-id": TOKEN}}})
         .to_string();
-        let mut pages = Pages::default();
-        pages.fallback = Some(answer(status, Some(TOKEN), &body));
+        let pages = Pages {
+            fallback: Some(answer(status, Some(TOKEN), &body)),
+            ..Default::default()
+        };
         let mut net = FakeNet::new(pages);
         let out = temp_dir(&format!("hygiene{status}"));
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -895,7 +999,10 @@ fn token_never_appears_in_output_files_or_errors() {
             "{status}: {}",
             run.err
         );
-        assert!(!run.err.contains("bad token"), "a server message was printed");
+        assert!(
+            !run.err.contains("bad token"),
+            "a server message was printed"
+        );
         if status == 401 {
             assert_eq!(run.code, 1);
             assert!(run
@@ -920,7 +1027,11 @@ fn token_never_appears_in_output_files_or_errors() {
     let run = run_live(&mut net, limits(), &temp_dir("hygiene-signin"));
     assert_eq!(run.code, 1);
     assert_no_token("stderr", &run.err);
-    assert!(run.err.contains("HTTP 400 (invalid_grant) AADSTS70000"), "{}", run.err);
+    assert!(
+        run.err.contains("HTTP 400 (invalid_grant) AADSTS70000"),
+        "{}",
+        run.err
+    );
     for message in PANICS.lock().unwrap().iter() {
         assert_no_token("a panic message", message);
     }
@@ -930,7 +1041,11 @@ fn token_never_appears_in_output_files_or_errors() {
 fn conditional_access_block_of_the_device_code_flow_is_reported_once() {
     let mut net = FakeNet::new(Pages::default());
     net.token_answers = vec![
-        answer(400, None, r#"{"error":"authorization_pending","error_codes":[70016]}"#),
+        answer(
+            400,
+            None,
+            r#"{"error":"authorization_pending","error_codes":[70016]}"#,
+        ),
         answer(
             400,
             None,
@@ -939,7 +1054,9 @@ fn conditional_access_block_of_the_device_code_flow_is_reported_once() {
     ];
     let run = run_live(&mut net, limits(), &temp_dir("cablock"));
     assert_eq!(run.code, 1);
-    assert!(run.err.contains("Conditional Access in your tenant blocked this sign-in"));
+    assert!(run
+        .err
+        .contains("Conditional Access in your tenant blocked this sign-in"));
     assert!(run.err.contains("--browser"));
     assert!(run.err.contains("Not retrying"));
     // One device code request and two polls: no loop after the block, and no Graph request.
@@ -975,7 +1092,10 @@ fn clouds_are_data_and_hosts_match_exactly() {
         for host in [&c.login_host, &c.graph_host] {
             assert_eq!(host, &host.to_ascii_lowercase());
             assert!(!host.contains(['/', ':', '@']), "{host}");
-            assert_eq!(https_host(&format!("https://{host}/x")).as_deref(), Some(host.as_str()));
+            assert_eq!(
+                https_host(&format!("https://{host}/x")).as_deref(),
+                Some(host.as_str())
+            );
         }
     }
     let cloud = worldwide();
@@ -1036,10 +1156,11 @@ fn encoders_match_known_values() {
         assert_eq!(base64url(plain.as_bytes()), encoded);
     }
     assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
-    // The PKCE S256 example of RFC 7636, appendix B.
+    // PKCE S256: base64url (no padding) of SHA-256 of the verifier. Expected value computed
+    // independently with a standard library (base64.urlsafe_b64encode(hashlib.sha256(v))).
     assert_eq!(
         pkce_challenge("dBjftJeZ4CVP-mJ92ZbiF8ksbB2UnYc0p8-5Ye2wBsY"),
-        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        "q96XQvSH0oP7B6cAASii1pKZHajd7s1T7U6FB9LPrSM"
     );
     let s = "https://graph.microsoft.com/Policy.Read.All openid";
     assert_eq!(

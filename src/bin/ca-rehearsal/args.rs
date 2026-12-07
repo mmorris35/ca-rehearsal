@@ -123,7 +123,13 @@ fn check_tenant(t: &str) -> Result<(), String> {
 fn live(args: &[String]) -> Result<Command, String> {
     let mut p = options(
         args,
-        &["--out", "--client-id", "--tenant", "--cloud", "--exceptions"],
+        &[
+            "--out",
+            "--client-id",
+            "--tenant",
+            "--cloud",
+            "--exceptions",
+        ],
         &["--browser", "--force"],
     )?;
     if let Some(extra) = p.positional.first() {

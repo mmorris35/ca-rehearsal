@@ -67,7 +67,10 @@ impl Cloud {
     /// A Microsoft identity platform v2.0 endpoint URL (`devicecode`, `token` or `authorize`).
     // doc: /websites/learn_microsoft_en-us_entra_identity-platform | OAuth 2.0 device authorization grant flow devicecode endpoint request parameters client_id scope response user_code device_code verification_uri interval message | POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode; the tenant can be organizations or the tenant id or name
     pub fn login_url(&self, tenant: &str, endpoint: &str) -> String {
-        format!("https://{}/{tenant}/oauth2/v2.0/{endpoint}", self.login_host)
+        format!(
+            "https://{}/{tenant}/oauth2/v2.0/{endpoint}",
+            self.login_host
+        )
     }
 
     /// A delegated Graph permission as a scope of this cloud's Graph resource.

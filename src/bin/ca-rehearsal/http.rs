@@ -43,9 +43,11 @@ impl fmt::Debug for AccessToken {
 /// in the tests.
 pub trait Transport {
     /// A GET, with the token in the Authorization header when one is given.
-    fn get(&mut self, url: &str, token: Option<&AccessToken>) -> Result<HttpResponse, NetworkError>;
+    fn get(&mut self, url: &str, token: Option<&AccessToken>)
+        -> Result<HttpResponse, NetworkError>;
     /// A POST of an `application/x-www-form-urlencoded` body (sign-in only, never a token).
-    fn post_form(&mut self, url: &str, form: &[(&str, &str)]) -> Result<HttpResponse, NetworkError>;
+    fn post_form(&mut self, url: &str, form: &[(&str, &str)])
+        -> Result<HttpResponse, NetworkError>;
 }
 
 /// Waits. The tests record the waits instead.

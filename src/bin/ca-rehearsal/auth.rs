@@ -40,7 +40,9 @@ pub enum Flow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInError {
     /// Conditional Access blocked the sign-in (AADSTS53003). Not retried.
-    BlockedByConditionalAccess { flow: Flow },
+    BlockedByConditionalAccess {
+        flow: Flow,
+    },
     /// The operator declined the request.
     Declined,
     /// The code expired before the sign-in finished.
@@ -65,12 +67,16 @@ pub enum SignInError {
 impl fmt::Display for SignInError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SignInError::BlockedByConditionalAccess { flow: Flow::DeviceCode } => f.write_str(
+            SignInError::BlockedByConditionalAccess {
+                flow: Flow::DeviceCode,
+            } => f.write_str(
                 "Conditional Access in your tenant blocked this sign-in (AADSTS53003). Tenants \
                  often block the device code flow; if yours does, run again with --browser to \
                  sign in with a browser on this computer, or ask an administrator. Not retrying.",
             ),
-            SignInError::BlockedByConditionalAccess { flow: Flow::Browser } => f.write_str(
+            SignInError::BlockedByConditionalAccess {
+                flow: Flow::Browser,
+            } => f.write_str(
                 "Conditional Access in your tenant blocked this sign-in (AADSTS53003). Ask an \
                  administrator which sign-in your tenant allows for this client. Not retrying.",
             ),
@@ -120,9 +126,8 @@ pub fn scope(cloud: &Cloud) -> String {
 
 /// An error code from the token service, kept only when it is a plain code word.
 fn safe_word(s: &str) -> Option<String> {
-    let ok = !s.is_empty()
-        && s.len() <= 64
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let ok =
+        !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     ok.then(|| s.to_string())
 }
 
@@ -158,7 +163,9 @@ fn post(
     form: &[(&str, &str)],
 ) -> Result<HttpResponse, SignInError> {
     if !cloud.login_url_allowed(url) {
-        return Err(SignInError::Local("a sign-in URL outside the cloud's login host"));
+        return Err(SignInError::Local(
+            "a sign-in URL outside the cloud's login host",
+        ));
     }
     transport
         .post_form(url, form)
@@ -212,12 +219,18 @@ pub fn device_code(
     let user_code = text_field(&v, "user_code")?;
     let verification_uri = text_field(&v, "verification_uri")?;
     if https_host(&verification_uri).is_none()
-        || !user_code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        || !user_code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err(SignInError::BadResponse);
     }
     let expires_in = v.get("expires_in").and_then(Value::as_u64).unwrap_or(900);
-    let interval = v.get("interval").and_then(Value::as_u64).unwrap_or(5).max(1);
+    let interval = v
+        .get("interval")
+        .and_then(Value::as_u64)
+        .unwrap_or(5)
+        .max(1);
     let _ = writeln!(
         out,
         "To sign in, open {verification_uri} in a browser and enter the code {user_code}"
@@ -267,8 +280,14 @@ fn random_text(bytes: usize) -> Result<String, SignInError> {
 
 /// What the browser brought back to the loopback address.
 enum BrowserAnswer {
-    Code { code: String, state: String },
-    Failed { codes: Vec<u64>, error: Option<String> },
+    Code {
+        code: String,
+        state: String,
+    },
+    Failed {
+        codes: Vec<u64>,
+        error: Option<String>,
+    },
 }
 
 /// The Entra codes (`AADSTS<n>`) named in a text.
@@ -306,12 +325,7 @@ fn browser_request(mut stream: TcpStream) -> Option<BrowserAnswer> {
         .unwrap_or("");
     let answer = target.strip_prefix("/?").map(|query| {
         let pairs = query_pairs(query);
-        let get = |k: &str| {
-            pairs
-                .iter()
-                .find(|(n, _)| n == k)
-                .map(|(_, v)| v.clone())
-        };
+        let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         match get("code") {
             Some(code) => BrowserAnswer::Code {
                 code,

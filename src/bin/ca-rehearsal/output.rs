@@ -52,7 +52,10 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<(), OutputError> {
 #[cfg(unix)]
 fn create_folder(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
 }
 
 #[cfg(not(unix))]

@@ -303,7 +303,11 @@ pub fn collect(
 ) -> Result<RawSnapshot, Unauthorized> {
     let plan: [(&str, &str, bool); 7] = [
         (POLICIES, "/identity/conditionalAccess/policies", true),
-        (NAMED_LOCATIONS, "/identity/conditionalAccess/namedLocations", true),
+        (
+            NAMED_LOCATIONS,
+            "/identity/conditionalAccess/namedLocations",
+            true,
+        ),
         (STRENGTHS, "/policies/authenticationStrengthPolicies", true),
         (USERS, USERS_PATH, true),
         (
@@ -344,7 +348,11 @@ pub fn collect(
                 format!("/groups/{id}/transitiveMembers?$select=id"),
                 true,
             ),
-            (GROUP_DIRECT, format!("/groups/{id}/members?$select=id"), true),
+            (
+                GROUP_DIRECT,
+                format!("/groups/{id}/members?$select=id"),
+                true,
+            ),
         ];
         for (prefix, path, collection) in parts {
             let key = format!("{prefix}{id}");

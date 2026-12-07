@@ -731,13 +731,8 @@ fn location_cases_decide_a_policy_that_names_a_location() {
              "displayName": "Home country", "countriesAndRegions": ["ZZ"]}
         ]}),
     );
-    let tenant = ca_rehearsal::tenant_cases(
-        &cases(BROWSER_CASE),
-        &s.named_locations,
-        true,
-        100,
-    )
-    .unwrap();
+    let tenant =
+        ca_rehearsal::tenant_cases(&cases(BROWSER_CASE), &s.named_locations, true, 100).unwrap();
     let ids: Vec<&str> = tenant.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -815,7 +810,12 @@ fn role_through_a_group_is_not_evaluated_until_confirmed() {
 #[test]
 fn unavailable_users_read_marks_the_whole_matrix_not_evaluated() {
     let mut s = snapshot(
-        vec![policy(P1, "All", json!({"includeUsers": ["All"]}), &["mfa"])],
+        vec![policy(
+            P1,
+            "All",
+            json!({"includeUsers": ["All"]}),
+            &["mfa"],
+        )],
         vec![],
         json!({}),
     );
@@ -838,7 +838,12 @@ fn non_user_members_are_counted_in_the_notes() {
     let mut g = group(G1, "Mixed", &[U1], &[U1], "complete");
     g["nonUserMembersDropped"] = json!(2);
     let s = snapshot(
-        vec![policy(P1, "Group", json!({"includeGroups": [G1]}), &["mfa"])],
+        vec![policy(
+            P1,
+            "Group",
+            json!({"includeGroups": [G1]}),
+            &["mfa"],
+        )],
         vec![user(U1, "Avery One")],
         json!({"groups": [g]}),
     );

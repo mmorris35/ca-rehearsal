@@ -1284,9 +1284,9 @@ fn notes(dir: &Directory) -> Vec<String> {
     };
     match reads.users {
         ReadStatus::Complete => {}
-        ReadStatus::Partial => out.push(
-            "users read partial: users that were not read are not listed".to_string(),
-        ),
+        ReadStatus::Partial => {
+            out.push("users read partial: users that were not read are not listed".to_string())
+        }
         ReadStatus::Unavailable => out.push(USERS_NOT_READ.to_string()),
     }
     if reads.active_roles != ReadStatus::Complete {
