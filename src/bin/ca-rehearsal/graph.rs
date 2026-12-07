@@ -294,7 +294,7 @@ pub const USERS_PATH: &str = "/users?$select=id,displayName,userPrincipalName,us
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | authenticationStrengthPolicies list permissions table delegated least privileged Policy.Read.AuthenticationMethod Policy.Read.All supported roles | GET /policies/authenticationStrengthPolicies returns built-in and custom strengths; Policy.Read.All is accepted (Policy.Read.AuthenticationMethod is lower)
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | unifiedRoleDefinition list roleDefinitions templateId isBuiltIn roleDefinitionId equals templateId for built-in roles RoleManagement.Read.Directory | GET /roleManagement/directory/roleDefinitions gives id, displayName and templateId; for built-in roles id and templateId are equal
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | List roleAssignmentScheduleInstances directory active assignments permissions RoleAssignmentSchedule.Read.Directory RoleManagement.Read.Directory assignmentType Assigned Activated memberType Direct Group Inherited | GET /roleManagement/directory/roleAssignmentScheduleInstances lists active assignments (assigned and activated) with principalId, roleDefinitionId, directoryScopeId and memberType; supports $expand
-// doc: /microsoftgraph/microsoft-graph-docs-contrib | List roleEligibilityScheduleInstances directory permissions delegated RoleEligibilitySchedule.Read.Directory RoleManagement.Read.Directory supported roles license | GET /roleManagement/directory/roleEligibilityScheduleInstances lists eligible assignments; supports $select, $filter and $expand
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | List roleEligibilityScheduleInstances optional query parameters $select $filter $expand principal roleDefinition permissions least privileged RoleEligibilitySchedule.Read.Directory | GET /roleManagement/directory/roleEligibilityScheduleInstances lists eligible assignments, each with principalId, roleDefinitionId, directoryScopeId and memberType
 pub fn collect(
     api: &mut dyn GraphApi,
     clock: &mut dyn Clock,
@@ -320,9 +320,10 @@ pub fn collect(
             "/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal",
             true,
         ),
+        // No $expand: eligibility rows are joined on principalId against the users read.
         (
             ELIGIBLE_ROLES,
-            "/roleManagement/directory/roleEligibilityScheduleInstances?$expand=principal",
+            "/roleManagement/directory/roleEligibilityScheduleInstances",
             true,
         ),
     ];
@@ -341,6 +342,9 @@ pub fn collect(
     for id in build::groups_to_read(&reads) {
         // doc: /microsoftgraph/microsoft-graph-docs-contrib | group List transitiveMembers permissions delegated GroupMember.Read.All Directory.Read.All returns users devices service principals @odata.type microsoft.graph.user cast | GET /groups/{id}/transitiveMembers lists direct and nested members of every type, each with @odata.type; Directory.Read.All reads all member types
         // doc: /microsoftgraph/microsoft-graph-docs-contrib | List group members direct members permissions GroupMember.Read.All Directory.Read.All GET /groups/{id}/members | GET /groups/{id}/members lists the direct members (users, contacts, devices, service principals, groups); not transitive
+        // doc: /microsoftgraph/microsoft-graph-docs-contrib | group-list-members response example $select=id @odata.type #microsoft.graph.user value members response directoryObjects | Microsoft Graph returns @odata.type for APIs that may return objects of different types, for example List group members (#microsoft.graph.user for users)
+        // doc: /microsoftgraph/microsoft-graph-docs-contrib | limited information returned for inaccessible member objects directoryObject only @odata.type and id permissions to read member type GroupMember.Read.All User.ReadBasic.All | with GroupMember.Read.All only id and @odata.type are populated for every member returned
+        // doc: /microsoftgraph/microsoft-graph-docs-contrib | advanced query capabilities directory objects OData cast transitiveMembers microsoft.graph.user requires ConsistencyLevel eventual $count table | the OData cast (/transitiveMembers/microsoft.graph.user) needs ConsistencyLevel: eventual and $count, and uses an index that might not be up to date with recent changes: so the reads without the cast, where every member carries its type, are kept (a member without a type still makes the read partial)
         let parts = [
             (GROUP, format!("/groups/{id}?$select=id,displayName"), false),
             (

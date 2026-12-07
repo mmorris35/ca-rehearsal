@@ -9,7 +9,7 @@ Status: early. The matcher, the coverage view (v0.2) and its read-only command l
 - **Rehearsal:** for a report-only policy, group the sign-ins it would block or challenge by cause, with a suggested fix and an outcome kind (intended, or fix first). The headline says whether the policy is ready to enforce, with three counts: days of data, unexplained groups and fix-first groups.
 - **Coverage:** for every account, what the enabled policies require across device, platform, client and network cases. Accounts that meet nothing are listed first. Honoured exclusions are listed by object id. What the tool does not evaluate is printed in every report and is never counted as covered.
 
-It signs in as you with read-only delegated permissions, writes a local report, and sends nothing anywhere else.
+It signs in as you with read-only delegated permissions (no app registration needed), writes a local report, and sends nothing anywhere else.
 
 ## Matcher
 
@@ -52,49 +52,95 @@ files. Sources and decisions: [docs/p4-notes.md](docs/p4-notes.md).
 `ca-rehearsal` is the read-only command-line tool for the coverage report. Build it with
 `cargo build --release`; the binary is `target/release/ca-rehearsal`.
 
+**No app registration is needed.** You sign in with your own work account, in a browser on the
+same computer. The tool signs in through Microsoft's own public client, **Microsoft Graph Command
+Line Tools** (the app Microsoft Graph PowerShell signs in with), so nothing is registered in your
+tenant or anywhere else for this tool. The sign-in and consent pages name Microsoft Graph Command
+Line Tools, not this tool. This tool is not made, reviewed or endorsed by Microsoft; it only signs
+in the way Microsoft Graph PowerShell does.
+
+It asks for exactly these delegated, read-only Microsoft Graph permissions (the list is data, in
+[data/sign_in.json](data/sign_in.json)):
+
+- `Policy.Read.All`: Conditional Access policies, named locations and authentication strengths.
+- `User.Read.All`: users (id, display name, sign-in name, userType, externalUserState,
+  accountEnabled). The basic-profile permission does not include the last three.
+- `GroupMember.Read.All`: the name and the transitive and direct members of every group a policy
+  names.
+- `RoleManagement.Read.Directory`: role names, and active and eligible directory role
+  assignments.
+
+It writes nothing to your tenant: it makes only GET requests to Graph, and it sends nothing
+anywhere but Microsoft's sign-in service and Microsoft Graph for the cloud you pick.
+
 ```
-ca-rehearsal coverage --out <folder> --client-id <id> [--tenant <tenant>] [--cloud <cloud>]
-                      [--browser] [--exceptions <file>] [--force]
+ca-rehearsal coverage --out <folder> [--tenant <tenant>] [--cloud <cloud>] [--device-code]
+                      [--client-id <id>] [--exceptions <file>] [--force]
 ca-rehearsal replay <snapshot-folder> --out <folder> [--exceptions <file>] [--force]
 ```
 
-**Sign-in.** It signs in as you, with your own delegated token, through the Microsoft identity
-platform's device code flow: it prints a line with the address and the code to enter. Microsoft
-recommends that tenants block the device code flow with Conditional Access; if yours does, the tool
-says so once and stops (it does not retry), and `--browser` signs in with a browser on the same
-computer instead (authorization code flow with PKCE; the browser comes back to `http://localhost`
-on a port the tool listens on for that one sign-in). `--tenant` takes your tenant id or domain name
-(default `organizations`). `--cloud` picks the cloud: `worldwide` (default), `usGovernmentL4`,
-`usGovernmentL5` or `china`; each cloud's login and Graph hosts are data in
-[data/clouds.json](data/clouds.json).
+**Consent, and what it leaves behind.** These permissions need an administrator's consent. At the
+first sign-in, the consent page lists whatever has not been granted yet. If you are not an
+administrator, the tool stops with one line saying an administrator's consent is needed. An
+administrator can then consent once, either for themselves or, by ticking the box to consent on
+behalf of the organization, for everyone. Be aware of what that grant is:
 
-**Client id.** Microsoft's documentation does not say that any Microsoft application may be used
-by other tools for delegated Graph sign-in, so there is no default: `--client-id` is required. To
-register a public client app (delegated, read-only, no secret):
+- It is granted to Microsoft Graph Command Line Tools, not to this tool. Anything else that signs
+  in with that client, Microsoft Graph PowerShell in particular, can use the same permissions for
+  any user it covers.
+- A grant for the organization applies to every user in the tenant.
+- It stays in place after you stop using this tool, until someone revokes it.
+
+To review or revoke it: in the Microsoft Entra admin center (as at least a Cloud Application
+Administrator), go to **Entra ID** > **Enterprise apps** > **All applications**, select **Microsoft
+Graph Command Line Tools**, then **Permissions**. The **Admin consent** tab lists grants for the
+whole organization, which you can revoke there. The **User consent** tab lists grants for single
+users; the portal can't revoke those, but Microsoft Graph or PowerShell can (see Microsoft's
+"Review permissions granted to enterprise applications"). If your organization prefers
+the grant not to be shared, use `--client-id` (below).
+
+**Sign-in.** By default the tool signs in with a browser on the same computer (the authorization
+code flow with PKCE). It prints an address to open, and the browser comes back to
+`http://localhost` on a port the tool listens on for that one sign-in, on both `127.0.0.1` and
+`[::1]`. Microsoft's documentation does not list the redirect addresses that Microsoft Graph
+Command Line Tools accepts. If the browser shows an error about the reply address
+(`AADSTS50011`), run again with `--device-code`. That flow prints a code to enter at Microsoft's
+device sign-in page. Microsoft recommends that tenants block the device code flow with Conditional
+Access, and if yours does, the tool says so once and stops. `--browser` is still accepted but has
+no effect. `--tenant` takes your tenant id or domain name (default `organizations`). `--cloud`
+picks the cloud: `worldwide` (default), `usGovernmentL4`, `usGovernmentL5` or `china`. Each
+cloud's login and Graph hosts are data in [data/clouds.json](data/clouds.json).
+
+**When sign-in is refused.** The tool never retries a refused sign-in. It prints one line and exits
+non-zero:
+
+- *needs an administrator's consent* (`AADSTS65001`, `AADSTS90094` or `AADSTS90095`): an
+  administrator consents once (see above), or you use `--client-id`;
+- *your organization blocks Microsoft Graph Command Line Tools* (`AADSTS7000112` or `AADSTS70001`:
+  the app is disabled in your tenant; `AADSTS50105`: you are not assigned to it): use
+  `--client-id` with your own registration, or ask an administrator;
+- *Conditional Access blocked this sign-in* (`AADSTS53003`).
+
+**Your own app registration (`--client-id`).** Only for organizations that block Microsoft's
+client, or that don't want to share its grant. Register a public client app (delegated, read-only,
+no secret) and pass its id:
 
 1. In the Microsoft Entra admin center, open App registrations and select New registration. Pick
    "Accounts in this organizational directory only".
 2. Under Authentication, add the platform "Mobile and desktop applications" with the redirect URI
-   `http://localhost` (needed only for `--browser`), and set "Allow public client flows" to Yes
-   (needed for the device code flow).
-3. Under API permissions, add Microsoft Graph **delegated** permissions `Policy.Read.All`,
-   `Directory.Read.All` and `RoleManagement.Read.Directory`, and have an administrator grant
-   consent. Add no application permissions, and create no client secret or certificate.
+   `http://localhost` (for the browser sign-in), and set "Allow public client flows" to Yes (for
+   `--device-code`).
+3. Under API permissions, add the Microsoft Graph **delegated** permissions listed above, and have
+   an administrator grant consent. Add no application permissions, and create no client secret or
+   certificate.
 4. Pass the Application (client) ID as `--client-id` and the Directory (tenant) ID as `--tenant`.
 
-**Scopes, and why.** The tool asks only for these delegated, read-only permissions:
-
-- `Policy.Read.All`: Conditional Access policies, named locations and authentication strengths.
-- `Directory.Read.All`: users (id, display name, sign-in name, userType, externalUserState,
-  accountEnabled) and the transitive and direct members of every group a policy names.
-- `RoleManagement.Read.Directory`: role definitions, and active and eligible directory role
-  assignments (role assignment and eligibility schedule instances).
-
 **Your role.** A delegated read also needs a directory role. The least-privileged built-in role the
-docs list for all of these reads is **Security Reader**: it is listed for reading Conditional Access
-policies and named locations, authentication strengths, and role assignment and eligibility
-schedules. (Global Reader is listed for most of them, but not for authentication strengths.) A
-read the role does not allow comes back 403 and is marked unavailable, never guessed.
+docs list for all of these reads is **Security Reader**. The docs list it for reading Conditional
+Access policies and named locations, authentication strengths, and role assignment and
+eligibility schedules. (Global Reader is listed for most of them, but not for authentication
+strengths.) A read the role or the permissions do not allow comes back 403. It is marked
+unavailable, never guessed, and its line names the permission the read needs.
 
 **What it reads.** Every list is read in full by following `@odata.nextLink`, up to a page cap; a
 429 or 503 is retried after Retry-After a bounded number of times. Both limits are in
@@ -102,7 +148,10 @@ read the role does not allow comes back 403 and is marked unavailable, never gue
 partial; a 403 or 404 is marked unavailable; the report says which cells that leaves not
 evaluated. Group members that are not users (devices, service principals) are dropped and counted.
 A role held through a group is not evaluated: the docs don't confirm that Conditional Access
-counts it as active.
+counts it as active. Eligible role assignments are matched to users by their principal id. An
+eligibility whose principal is not one of the users read (a group: service principals can't be
+eligible) is not counted as a user's role. It is counted in the report notes, and the activated
+rows that may depend on it are not evaluated.
 
 **Cases.** The sign-in cases come from your tenant: one case set per named location (naming its id,
 and for a country location its countries), one from outside every named location, and the
@@ -119,13 +168,15 @@ of object ids you mark as intended exceptions (one per line, `#` for comments), 
 `replay` re-runs the analysis from a `snapshot.json` with no network.
 
 **What it does not do.** It is read-only: it makes only GET requests to Graph. It sends the token
-only to the chosen cloud's Graph host, over https, matched exactly; a nextLink to any other host
+only to the chosen cloud's Graph host, over https, matched exactly (sign-in requests go only to that
+cloud's login host); a nextLink to any other host
 is refused, and the read is marked partial. It follows no redirects. It sends nothing anywhere
 else: no telemetry. It stores no secret and writes no token to disk; errors name the HTTP status
 and the Graph error code only. The output folder holds every user's sign-in name and group
 memberships: treat it as sensitive directory data.
 
-Sources and decisions: [docs/p5a-notes.md](docs/p5a-notes.md).
+Sources and decisions: [docs/p5a-notes.md](docs/p5a-notes.md) and
+[docs/p5b-notes.md](docs/p5b-notes.md).
 
 ## Neutral-name gate
 

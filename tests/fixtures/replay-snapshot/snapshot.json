@@ -229,7 +229,7 @@
     },
     {
       "key": "roleEligibilityScheduleInstances",
-      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances?$expand=principal",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances",
       "status": "unavailable",
       "stop": {
         "reason": "httpStatus",

@@ -4,9 +4,10 @@
 
 use crate::app::{self, analyse, parse_exceptions, Deps};
 use crate::args::{self, Command};
+use crate::auth::{self, Client};
 use crate::build;
 use crate::clouds::{self, https_host, Cloud};
-use crate::encode::{base64url, percent_decode, percent_encode, pkce_challenge};
+use crate::encode::{base64url, percent_decode, percent_encode, pkce_challenge, query_pairs};
 use crate::graph::{self, collect, read_all, GraphApi, RawSnapshot, ReadStop, USERS, USERS_PATH};
 use crate::http::{AccessToken, Clock, HttpResponse, NetworkError, Transport};
 use crate::limits::Limits;
@@ -16,13 +17,18 @@ use ca_rehearsal::coverage::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
+use std::time::Duration;
 
 const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lIn0.SECRET-TOKEN-do-not-print.c2lnbmF0dXJl";
 const TOKEN_MIDDLE: &str = "SECRET-TOKEN-do-not-print";
 const CLIENT: &str = "00000000-0000-4000-8000-000000000123";
+/// The default client id: the hypothesis the task gives, pinned so a change to the data shows.
+const MICROSOFT_CLIENT: &str = "14d82eec-204b-4c2f-b7e8-296a70dab67e";
 const U1: &str = "00000000-0000-4000-8000-000000000b01";
 const U2: &str = "00000000-0000-4000-8000-000000000b02";
 const U3: &str = "00000000-0000-4000-8000-000000000b03";
@@ -119,7 +125,11 @@ impl GraphApi for Pages {
 struct FakeNet {
     pages: Pages,
     token_answers: Vec<HttpResponse>,
+    /// The answer to the device code request (a device code by default).
+    devicecode_answer: Option<HttpResponse>,
     posts: Vec<String>,
+    /// The form of every POST, in order.
+    forms: Vec<Vec<(String, String)>>,
     /// Every GET: its URL and the Authorization header it carried.
     gets: Vec<(String, Option<String>)>,
 }
@@ -129,7 +139,9 @@ impl FakeNet {
         FakeNet {
             pages,
             token_answers: vec![token_ok()],
+            devicecode_answer: None,
             posts: Vec::new(),
+            forms: Vec::new(),
             gets: Vec::new(),
         }
     }
@@ -153,10 +165,18 @@ impl Transport for FakeNet {
     fn post_form(
         &mut self,
         url: &str,
-        _form: &[(&str, &str)],
+        form: &[(&str, &str)],
     ) -> Result<HttpResponse, NetworkError> {
         self.posts.push(url.to_string());
+        self.forms.push(
+            form.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        );
         if url.ends_with("/devicecode") {
+            if let Some(a) = &self.devicecode_answer {
+                return Ok(a.clone());
+            }
             return Ok(ok(&json!({
                 "device_code": "device-code-0001",
                 "user_code": "ABCD1234",
@@ -248,6 +268,7 @@ fn live_args(out: &Path) -> Vec<String> {
         CLIENT.into(),
         "--tenant".into(),
         "tenant.example.test".into(),
+        "--device-code".into(),
     ]
 }
 
@@ -600,6 +621,12 @@ fn users_403_makes_the_whole_matrix_not_evaluated() {
     assert!(run
         .err
         .contains("read users: unavailable (HTTP 403, Authorization_RequestDenied)"));
+    // The line names the permission the docs give for the read.
+    assert!(
+        run.err.contains("the read needs User.Read.All"),
+        "{}",
+        run.err
+    );
     let snapshot: RawSnapshot =
         serde_json::from_str(&fs::read_to_string(out.join("snapshot.json")).unwrap()).unwrap();
     let report = report_of(&snapshot);
@@ -1057,7 +1084,7 @@ fn conditional_access_block_of_the_device_code_flow_is_reported_once() {
     assert!(run
         .err
         .contains("Conditional Access in your tenant blocked this sign-in"));
-    assert!(run.err.contains("--browser"));
+    assert!(run.err.contains("without --device-code"));
     assert!(run.err.contains("Not retrying"));
     // One device code request and two polls: no loop after the block, and no Graph request.
     assert_eq!(net.posts.len(), 3);
@@ -1107,30 +1134,50 @@ fn clouds_are_data_and_hosts_match_exactly() {
     assert!(!us.graph_url_allowed("https://graph.microsoft.com/v1.0/users"));
     assert_eq!(
         crate::auth::scope(&us),
-        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/Directory.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
+        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/User.Read.All https://dod-graph.microsoft.us/GroupMember.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
     );
 }
 
 #[test]
-fn arguments_require_a_client_id_and_refuse_bad_values() {
+fn arguments_default_the_client_and_refuse_bad_values() {
     let parse = |a: &[&str]| args::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     assert_eq!(parse(&[]).unwrap(), Command::Help);
-    let err = parse(&["coverage", "--out", "x"]).unwrap_err();
-    assert!(err.contains("--client-id is required"), "{err}");
-    assert!(parse(&["coverage", "--out", "x", "--client-id", "abc"]).is_err());
-    let base = ["coverage", "--out", "x", "--client-id", CLIENT];
-    let Command::Live(a) = parse(&base).unwrap() else {
+    // No --client-id: Microsoft's client; no flag: the browser.
+    let Command::Live(a) = parse(&["coverage", "--out", "x"]).unwrap() else {
         panic!("not a live command")
     };
+    assert_eq!(a.client_id, None);
+    assert_eq!(Client::resolve(a.client_id.as_deref()).id, MICROSOFT_CLIENT);
+    assert!(Client::resolve(None).is_default);
+    assert!(!a.device_code && !a.force);
     assert_eq!(a.tenant, "organizations");
     assert_eq!(a.cloud, "worldwide");
-    assert!(!a.browser && !a.force);
+    // --browser is accepted and changes nothing; --device-code picks the device code flow.
+    let Command::Live(b) = parse(&["coverage", "--out", "x", "--browser"]).unwrap() else {
+        panic!("not a live command")
+    };
+    assert_eq!(b, a);
+    let Command::Live(d) = parse(&["coverage", "--out", "x", "--device-code"]).unwrap() else {
+        panic!("not a live command")
+    };
+    assert!(d.device_code);
+    // --client-id X overrides the default.
+    let base = ["coverage", "--out", "x", "--client-id", CLIENT];
+    let Command::Live(c) = parse(&base).unwrap() else {
+        panic!("not a live command")
+    };
+    assert_eq!(c.client_id.as_deref(), Some(CLIENT));
+    let own = Client::resolve(c.client_id.as_deref());
+    assert_eq!(own.id, CLIENT);
+    assert!(!own.is_default);
+    assert!(parse(&["coverage", "--out", "x", "--client-id", "abc"]).is_err());
     for bad in [
         &["--tenant", "common"][..],
         &["--tenant", "a/b"][..],
         &["--cloud", "elsewhere"][..],
         &["--frobnicate"][..],
         &["--out", "y"][..],
+        &["--device-code", "--device-code"][..],
     ] {
         let mut v = base.to_vec();
         v.extend_from_slice(bad);
@@ -1141,6 +1188,11 @@ fn arguments_require_a_client_id_and_refuse_bad_values() {
         panic!("not a replay command")
     };
     assert!(r.force);
+    // The help names the permissions from the data.
+    let help = args::usage();
+    for p in auth::permissions() {
+        assert!(help.contains(&p.permission), "{}", p.permission);
+    }
 }
 
 #[test]
@@ -1169,4 +1221,457 @@ fn encoders_match_known_values() {
     );
     assert_eq!(percent_decode(&percent_encode(s)), s);
     assert_eq!(percent_decode("a+b%2"), "a b%2");
+}
+
+// ---------------------------------------------------------------------------------------------
+// P5b: sign-in with Microsoft's client, the browser as the default flow, consent and blocked
+// client codes, the scope list as data, and eligibility rows joined on principalId.
+
+/// Output shared with the thread that runs the command, so the test can read the address.
+#[derive(Clone, Default)]
+struct SharedOut(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedOut {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A clock that waits a little for real, so the browser sign-in has time to be answered.
+#[derive(Default)]
+struct ShortClock {
+    sleeps: Vec<u64>,
+}
+
+impl Clock for ShortClock {
+    fn sleep(&mut self, seconds: u64) {
+        self.sleeps.push(seconds);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+struct BrowserRun {
+    code: i32,
+    out: String,
+    err: String,
+    net: FakeNet,
+    /// The authorize address the run printed.
+    authorize: String,
+    /// Its query, decoded.
+    query: Vec<(String, String)>,
+}
+
+fn pair<'a>(pairs: &'a [(String, String)], key: &str) -> &'a str {
+    pairs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+        .unwrap_or_else(|| panic!("no {key}"))
+}
+
+/// Runs the command with a browser sign-in: waits for the printed authorize address, then plays
+/// the browser coming back to the redirect URI (on `host`) with the query `answer(state)` gives.
+fn run_browser(
+    net: FakeNet,
+    argv: Vec<String>,
+    host: &'static str,
+    answer: impl FnOnce(&str) -> String,
+) -> BrowserRun {
+    let out = SharedOut::default();
+    let thread_out = out.clone();
+    let handle = std::thread::spawn(move || {
+        let mut net = net;
+        let mut out = thread_out;
+        let mut err: Vec<u8> = Vec::new();
+        let mut clock = ShortClock::default();
+        let code = {
+            let mut deps = Deps {
+                transport: &mut net,
+                clock: &mut clock,
+                out: &mut out,
+                err: &mut err,
+                limits: limits(),
+            };
+            app::run(&argv, &mut deps)
+        };
+        (code, String::from_utf8(err).unwrap(), net)
+    });
+    let mut authorize = String::new();
+    for _ in 0..1000 {
+        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        if let Some(line) = text
+            .lines()
+            .find(|l| l.starts_with("https://") && l.contains("/oauth2/v2.0/authorize?"))
+        {
+            authorize = line.to_string();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!authorize.is_empty(), "no authorize address was printed");
+    let query = query_pairs(&authorize[authorize.find('?').unwrap() + 1..]);
+    let redirect = pair(&query, "redirect_uri").to_string();
+    let port: u16 = redirect
+        .strip_prefix("http://localhost:")
+        .and_then(|r| r.strip_suffix('/'))
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_else(|| panic!("redirect {redirect}"));
+    let back = answer(pair(&query, "state"));
+    let mut stream = TcpStream::connect((host, port)).unwrap();
+    write!(
+        stream,
+        "GET /?{back} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    let (code, err, net) = handle.join().unwrap();
+    let out = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+    BrowserRun {
+        code,
+        out,
+        err,
+        net,
+        authorize,
+        query,
+    }
+}
+
+fn browser_args(out: &Path, extra: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = vec![
+        "coverage".into(),
+        "--out".into(),
+        out.display().to_string(),
+        "--tenant".into(),
+        "tenant.example.test".into(),
+    ];
+    v.extend(extra.iter().map(|s| s.to_string()));
+    v
+}
+
+fn form<'a>(net: &'a FakeNet, i: usize, key: &str) -> &'a str {
+    pair(&net.forms[i], key)
+}
+
+#[test]
+fn no_client_id_signs_in_with_microsofts_client_in_a_browser() {
+    let raw = fixture();
+    let out = temp_dir("browser-default");
+    let run = run_browser(
+        FakeNet::new(Pages::from_snapshot(&raw)),
+        browser_args(&out, &[]),
+        "127.0.0.1",
+        |state| format!("code=code-0001&state={state}"),
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    // The authorize request names Microsoft's client, the data's scopes, PKCE and localhost.
+    assert!(run.authorize.starts_with(
+        "https://login.microsoftonline.com/tenant.example.test/oauth2/v2.0/authorize?"
+    ));
+    assert_eq!(pair(&run.query, "client_id"), MICROSOFT_CLIENT);
+    assert_eq!(auth::default_client().client_id, MICROSOFT_CLIENT);
+    assert_eq!(pair(&run.query, "scope"), auth::scope(&worldwide()));
+    assert_eq!(pair(&run.query, "code_challenge_method"), "S256");
+    assert_eq!(pair(&run.query, "response_type"), "code");
+    assert!(run
+        .out
+        .contains("names the app Microsoft Graph Command Line Tools"));
+    // The device code flow is not used: one POST, the code redemption, with the same client,
+    // redirect URI and scopes.
+    assert_eq!(run.net.posts.len(), 1, "{:?}", run.net.posts);
+    assert!(!run.net.posts.iter().any(|u| u.ends_with("/devicecode")));
+    assert_eq!(
+        run.net.posts[0],
+        "https://login.microsoftonline.com/tenant.example.test/oauth2/v2.0/token"
+    );
+    assert_eq!(form(&run.net, 0, "grant_type"), "authorization_code");
+    assert_eq!(form(&run.net, 0, "client_id"), MICROSOFT_CLIENT);
+    assert_eq!(form(&run.net, 0, "code"), "code-0001");
+    assert_eq!(
+        form(&run.net, 0, "redirect_uri"),
+        pair(&run.query, "redirect_uri")
+    );
+    assert_eq!(
+        pkce_challenge(form(&run.net, 0, "code_verifier")),
+        pair(&run.query, "code_challenge")
+    );
+    assert_eq!(form(&run.net, 0, "scope"), auth::scope(&worldwide()));
+    // The report is the same as with the device code flow.
+    assert!(run
+        .out
+        .contains("users 3 (3 enabled), policies 2 (2 counted), cases 107"));
+    for (url, auth) in &run.net.gets {
+        assert!(
+            url.starts_with("https://graph.microsoft.com/v1.0/"),
+            "{url}"
+        );
+        assert_eq!(auth.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
+    }
+    assert_no_token("stdout", &run.out);
+    assert_no_token("stderr", &run.err);
+}
+
+#[test]
+fn client_id_overrides_microsofts_client() {
+    let out = temp_dir("browser-own");
+    let run = run_browser(
+        FakeNet::new(Pages::from_snapshot(&fixture())),
+        browser_args(&out, &["--client-id", CLIENT, "--browser"]),
+        "127.0.0.1",
+        |state| format!("code=code-0002&state={state}"),
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(pair(&run.query, "client_id"), CLIENT);
+    assert!(!run.authorize.contains(MICROSOFT_CLIENT));
+    assert!(!run.out.contains("Microsoft Graph Command Line Tools"));
+    assert_eq!(form(&run.net, 0, "client_id"), CLIENT);
+    // The device code flow names the client the same way, and only with --device-code.
+    let mut net = FakeNet::new(Pages::from_snapshot(&fixture()));
+    let dc = temp_dir("devicecode-default");
+    let args = browser_args(&dc, &["--device-code"]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = run_cli(&mut net, limits(), &refs);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(net.posts[0].ends_with("/devicecode"));
+    assert_eq!(form(&net, 0, "client_id"), MICROSOFT_CLIENT);
+    assert_eq!(form(&net, 0, "scope"), auth::scope(&worldwide()));
+    assert_eq!(form(&net, 1, "client_id"), MICROSOFT_CLIENT);
+}
+
+#[test]
+fn consent_required_is_named_once_and_not_retried() {
+    // Through the browser, which comes back to "localhost" (whichever address it resolves to).
+    let out = temp_dir("consent-browser");
+    let run = run_browser(
+        FakeNet::new(Pages::default()),
+        browser_args(&out, &[]),
+        "localhost",
+        |state| {
+            format!(
+                "error=access_denied&error_description=AADSTS90094%3a+Admin+consent+is+required.\
+                 &state={state}"
+            )
+        },
+    );
+    assert_eq!(run.code, 1);
+    let lines: Vec<&str> = run.err.lines().collect();
+    assert_eq!(lines.len(), 1, "{}", run.err);
+    assert!(
+        lines[0].contains("needs an administrator's consent (AADSTS90094)"),
+        "{}",
+        run.err
+    );
+    assert!(lines[0].contains("Microsoft Graph Command Line Tools"));
+    assert!(lines[0].contains("--client-id") && lines[0].contains("Not retrying"));
+    assert!(run.net.posts.is_empty() && run.net.gets.is_empty());
+    assert!(files(&out).is_empty());
+    // Through the device code flow, for every consent code: one request, one poll, no loop.
+    for code in auth::CONSENT_REQUIRED_CODES {
+        let mut net = FakeNet::new(Pages::default());
+        net.token_answers = vec![answer(
+            400,
+            None,
+            &json!({"error": "invalid_grant", "error_codes": [code]}).to_string(),
+        )];
+        let dir = temp_dir("consent-device");
+        let args = browser_args(&dir, &["--device-code"]);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let run = run_cli(&mut net, limits(), &refs);
+        assert_eq!(run.code, 1);
+        assert!(
+            run.err
+                .contains(&format!("needs an administrator's consent (AADSTS{code})")),
+            "{}",
+            run.err
+        );
+        assert_eq!(net.posts.len(), 2, "{code}");
+        assert_eq!(run.sleeps, [5], "{code}");
+        assert!(net.gets.is_empty());
+    }
+}
+
+#[test]
+fn blocked_client_is_named_once_and_not_retried() {
+    for code in auth::CLIENT_BLOCKED_CODES {
+        // The device code request itself is refused.
+        let mut net = FakeNet::new(Pages::default());
+        net.devicecode_answer = Some(answer(
+            400,
+            None,
+            &json!({"error": "unauthorized_client", "error_codes": [code]}).to_string(),
+        ));
+        let dir = temp_dir("blocked");
+        let args = browser_args(&dir, &["--device-code"]);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let run = run_cli(&mut net, limits(), &refs);
+        assert_eq!(run.code, 1);
+        assert_eq!(run.err.lines().count(), 1, "{}", run.err);
+        assert!(
+            run.err.contains(&format!(
+                "your organization blocks Microsoft Graph Command Line Tools for this sign-in \
+                 (AADSTS{code})"
+            )),
+            "{}",
+            run.err
+        );
+        assert!(run.err.contains("--client-id") && run.err.contains("Not retrying"));
+        assert_eq!(net.posts.len(), 1, "{code}: retried");
+        assert!(run.sleeps.is_empty() && net.gets.is_empty());
+    }
+    // With the operator's own client the line names that client and no --client-id way out.
+    let mut net = FakeNet::new(Pages::default());
+    net.token_answers = vec![answer(
+        400,
+        None,
+        r#"{"error":"invalid_grant","error_codes":[50105]}"#,
+    )];
+    let run = run_live(&mut net, limits(), &temp_dir("blocked-own"));
+    assert_eq!(run.code, 1);
+    assert!(
+        run.err
+            .contains("blocks the app you named with --client-id for this sign-in (AADSTS50105)"),
+        "{}",
+        run.err
+    );
+    // A code that is neither is reported with its codes, and stops all the same.
+    let mut net = FakeNet::new(Pages::default());
+    net.token_answers = vec![answer(
+        400,
+        None,
+        r#"{"error":"invalid_grant","error_codes":[65004]}"#,
+    )];
+    let run = run_live(&mut net, limits(), &temp_dir("declined-consent"));
+    assert_eq!(run.code, 1);
+    assert!(
+        run.err.contains("HTTP 400 (invalid_grant) AADSTS65004"),
+        "{}",
+        run.err
+    );
+    assert_eq!(net.posts.len(), 2);
+}
+
+#[test]
+fn scope_list_equals_the_data_list_and_covers_every_read() {
+    let data: Vec<String> = auth::permissions()
+        .into_iter()
+        .map(|p| p.permission)
+        .collect();
+    assert_eq!(
+        data,
+        [
+            "Policy.Read.All",
+            "User.Read.All",
+            "GroupMember.Read.All",
+            "RoleManagement.Read.Directory"
+        ]
+    );
+    for cloud in clouds::all() {
+        let expected: Vec<String> = data.iter().map(|p| cloud.scope(p)).collect();
+        assert_eq!(auth::scope(&cloud), expected.join(" "));
+    }
+    // Read-only: no write and no directory-wide permission.
+    assert!(data
+        .iter()
+        .all(|p| p.contains(".Read") && !p.contains("Write") && !p.starts_with("Directory.")));
+    // Every read the tool makes is named by exactly one permission of the list.
+    let raw = fixture();
+    for read in &raw.reads {
+        let owners: Vec<_> = auth::permissions()
+            .into_iter()
+            .filter(|p| {
+                p.reads.iter().any(|r| {
+                    if r.ends_with(':') {
+                        read.key.starts_with(r.as_str())
+                    } else {
+                        &read.key == r
+                    }
+                })
+            })
+            .collect();
+        assert_eq!(owners.len(), 1, "{}", read.key);
+        assert_eq!(
+            auth::permission_for(&read.key).as_deref(),
+            Some(owners[0].permission.as_str())
+        );
+    }
+    assert_eq!(raw.reads.len(), 10, "every read kind is in the fixture");
+}
+
+#[test]
+fn loopback_redirect_is_localhost_with_the_port() {
+    assert_eq!(auth::redirect_uri(50123), "http://localhost:50123/");
+    let cloud = worldwide();
+    let url = auth::authorize_url(
+        &cloud,
+        "organizations",
+        &Client::resolve(None),
+        "http://localhost:50123/",
+        "state-0001",
+        "challenge-0001",
+    );
+    let query = query_pairs(&url[url.find('?').unwrap() + 1..]);
+    assert_eq!(pair(&query, "redirect_uri"), "http://localhost:50123/");
+    assert_eq!(pair(&query, "state"), "state-0001");
+    assert_eq!(pair(&query, "code_challenge"), "challenge-0001");
+    assert_eq!(pair(&query, "response_mode"), "query");
+    assert!(cloud.login_url_allowed(&url));
+}
+
+#[test]
+fn eligibility_rows_are_joined_on_principal_id_and_non_users_counted() {
+    let mut raw = fixture();
+    let g9 = "00000000-0000-4000-8000-000000000c09";
+    let role = "00000000-0000-4000-8000-000000000e01";
+    let eligible = raw
+        .reads
+        .iter_mut()
+        .find(|r| r.key == graph::ELIGIBLE_ROLES)
+        .unwrap();
+    // The live read no longer expands the principal.
+    assert!(!eligible.url.contains("$expand"));
+    eligible.status = ReadStatus::Complete;
+    eligible.stop = None;
+    eligible.pages = vec![graph::RawPage {
+        url: eligible.url.clone(),
+        body: json!({"value": [
+            {"principalId": U1, "roleDefinitionId": role, "directoryScopeId": "/",
+             "memberType": "Direct"},
+            // A principal that is not a user: an expanded principal claiming otherwise is
+            // ignored, the join decides.
+            {"principalId": g9, "roleDefinitionId": role, "directoryScopeId": "/",
+             "memberType": "Direct", "principal": {"@odata.type": "#microsoft.graph.user"}}
+        ]}),
+    }];
+    let built = build::build(&raw, &[]);
+    let s = &built.snapshot;
+    assert_eq!(s.eligible_rows_not_users, 1);
+    assert!(s
+        .role_assignments
+        .iter()
+        .any(|a| a.principal_id == U1 && a.role_template_id == role));
+    assert!(!s.role_assignments.iter().any(|a| a.principal_id == g9));
+    // Kept as a role a group may hold, so the group is read.
+    assert!(s
+        .group_role_assignments
+        .iter()
+        .any(|a| a.group_id.as_deref() == Some(g9)));
+    assert!(build::groups_to_read(&raw.reads).contains(&g9.to_string()));
+    let report = report_of(&raw);
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.starts_with("eligible roles: 1 eligibility rows name a principal")),
+        "{:?}",
+        report.notes
+    );
+    // The committed fixture has no such row: no count, no note.
+    let plain = build::build(&fixture(), &[]);
+    assert_eq!(plain.snapshot.eligible_rows_not_users, 0);
 }

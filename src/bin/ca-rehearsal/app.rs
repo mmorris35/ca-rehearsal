@@ -6,7 +6,7 @@ use crate::args::{self, Command, LiveArgs, ReplayArgs};
 use crate::auth::{self, SignInError};
 use crate::build;
 use crate::clouds;
-use crate::graph::{self, RawSnapshot, TokenGraph, Unauthorized, FORMAT, FORMAT_VERSION};
+use crate::graph::{self, RawSnapshot, ReadStop, TokenGraph, Unauthorized, FORMAT, FORMAT_VERSION};
 use crate::http::{Clock, Transport};
 use crate::limits::Limits;
 use crate::output::{self, OutputError};
@@ -44,7 +44,7 @@ pub enum CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::Usage(m) => write!(f, "{m}\n\n{}", args::USAGE),
+            CliError::Usage(m) => write!(f, "{m}\n\n{}", args::usage()),
             CliError::Output(e) => write!(f, "{e}"),
             CliError::Exceptions(m) => write!(f, "exceptions file: {m}"),
             CliError::SignIn(e) => write!(f, "sign-in: {e}"),
@@ -100,7 +100,7 @@ pub fn run(argv: &[String], deps: &mut Deps) -> i32 {
     let result = match args::parse(argv) {
         Err(m) => Err(CliError::Usage(m)),
         Ok(Command::Help) => {
-            let _ = writeln!(deps.out, "{}", args::USAGE);
+            let _ = writeln!(deps.out, "{}", args::usage());
             Ok(())
         }
         Ok(Command::Live(a)) => live(&a, deps),
@@ -146,24 +146,26 @@ fn live(a: &LiveArgs, deps: &mut Deps) -> Result<(), CliError> {
     let exceptions = exceptions(a.exceptions.as_deref())?;
     // Refuse the folder before anyone signs in.
     output::prepare(&a.out, a.force)?;
-    let token = if a.browser {
-        auth::browser(
-            &mut *deps.transport,
-            &mut *deps.clock,
-            &mut *deps.out,
-            &cloud,
-            &a.tenant,
-            &a.client_id,
-            deps.limits.browser_sign_in_wait_seconds,
-        )
-    } else {
+    let client = auth::Client::resolve(a.client_id.as_deref());
+    // The browser is the default; the device code flow only with --device-code.
+    let token = if a.device_code {
         auth::device_code(
             &mut *deps.transport,
             &mut *deps.clock,
             &mut *deps.out,
             &cloud,
             &a.tenant,
-            &a.client_id,
+            &client,
+        )
+    } else {
+        auth::browser(
+            &mut *deps.transport,
+            &mut *deps.clock,
+            &mut *deps.out,
+            &cloud,
+            &a.tenant,
+            &client,
+            deps.limits.browser_sign_in_wait_seconds,
         )
     }
     .map_err(CliError::SignIn)?;
@@ -266,7 +268,15 @@ fn read_lines(raw: &RawSnapshot) -> Vec<String> {
         .filter(|r| r.status != ReadStatus::Complete)
         .map(|r| {
             let why = r.stop.as_ref().map(|s| s.text()).unwrap_or_default();
-            format!("read {}: {} ({why})", r.key, status_word(r.status))
+            let mut line = format!("read {}: {} ({why})", r.key, status_word(r.status));
+            // A 403: name the permission the read needs (the signed-in user's role may also
+            // not allow it).
+            if let (Some(ReadStop::HttpStatus { status: 403, .. }), Some(p)) =
+                (&r.stop, auth::permission_for(&r.key))
+            {
+                line.push_str(&format!("; the read needs {p} and a role that allows it"));
+            }
+            line
         })
         .collect()
 }

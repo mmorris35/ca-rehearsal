@@ -136,6 +136,8 @@ struct Roles {
     through_groups: Vec<GroupRoleAssignment>,
     active: ReadStatus,
     eligible: ReadStatus,
+    /// Eligibility rows whose principal is not a user of the users read.
+    eligible_not_users: usize,
 }
 
 /// Sorts the role instances. A user principal with memberType Direct (or none) is a confirmed
@@ -143,6 +145,13 @@ struct Roles {
 /// role through a group (not confirmed to count, see the notes); service principals are out of
 /// scope. A principal without a type is a user when the users read names it, and is otherwise
 /// read as a group whose members are unknown.
+///
+/// Eligibility rows carry no expanded principal: they are joined on principalId against the
+/// users read. A row whose principal is not a user read here is dropped from the users' roles
+/// and counted; since only users and groups can be eligible, it is kept as a role held through
+/// a group, so the activated rows that depend on it stay not evaluated.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | unifiedRoleEligibilityScheduleInstance properties principalId memberType relationships principal directoryObject group eligible members PIM | an eligibility schedule instance carries principalId (the user, group or service principal), roleDefinitionId, directoryScopeId and memberType (Inherited, Direct or Group)
+// doc: /microsoftdocs/entra-docs | Microsoft Graph PowerShell 14d82eec-204b-4c2f-b7e8-296a70dab67e block users from using Microsoft Graph PowerShell service principal assignment required | service principals can't be assigned as eligible to Microsoft Entra roles (only a time-limited active assignment)
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | List roleAssignmentScheduleInstances directory active assignments permissions RoleAssignmentSchedule.Read.Directory RoleManagement.Read.Directory assignmentType Assigned Activated memberType Direct Group Inherited | principalId is the user, group or service principal the role is assigned to; memberType is Inherited, Direct or Group
 // doc: /microsoftdocs/entra-docs | assign Microsoft Entra roles to groups group members get role active assignment members of role-assignable group are assigned the role Conditional Access | a role can be assigned to a role-assignable group in the same way as to a user
 fn roles(reads: &[RawRead], user_ids: &BTreeSet<&str>) -> Roles {
@@ -164,6 +173,7 @@ fn roles(reads: &[RawRead], user_ids: &BTreeSet<&str>) -> Roles {
         through_groups: Vec::new(),
         active: status(find(reads, ACTIVE_ROLES)),
         eligible: status(find(reads, ELIGIBLE_ROLES)),
+        eligible_not_users: 0,
     };
     for (key, kind) in [
         (ACTIVE_ROLES, AssignmentKind::Active),
@@ -182,10 +192,14 @@ fn roles(reads: &[RawRead], user_ids: &BTreeSet<&str>) -> Roles {
             };
             let role_template_id = template_of.get(&definition).cloned().unwrap_or(definition);
             let directory_scope_id = text(v, "directoryScopeId");
-            let principal_type = v
-                .get("principal")
-                .and_then(|p| p.get("@odata.type"))
-                .and_then(Value::as_str);
+            let principal_type = match kind {
+                AssignmentKind::Active => v
+                    .get("principal")
+                    .and_then(|p| p.get("@odata.type"))
+                    .and_then(Value::as_str),
+                // Joined on principalId against the users read only.
+                AssignmentKind::Eligible => None,
+            };
             let direct = !matches!(
                 v.get("memberType").and_then(Value::as_str),
                 Some(m) if m != "Direct"
@@ -197,6 +211,9 @@ fn roles(reads: &[RawRead], user_ids: &BTreeSet<&str>) -> Roles {
                 None if user_ids.contains(principal.as_str()) => (true, false),
                 None => (false, true),
             };
+            if kind == AssignmentKind::Eligible && !is_user {
+                out.eligible_not_users += 1;
+            }
             if is_user && direct {
                 out.direct.push(RoleAssignment {
                     principal_id: principal,
@@ -317,6 +334,7 @@ pub fn build(raw: &RawSnapshot, exceptions: &[String]) -> Built {
             roles: roles.names,
             role_assignments: roles.direct,
             group_role_assignments: roles.through_groups,
+            eligible_rows_not_users: roles.eligible_not_users,
             reads: Reads {
                 users: users_read,
                 active_roles: roles.active,
