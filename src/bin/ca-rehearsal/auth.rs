@@ -150,9 +150,15 @@ pub enum SignInError {
     },
     /// The permissions need a consent the signed-in user can't give (an administrator's). Not
     /// retried.
-    ConsentRequired { code: u64, client: Client },
+    ConsentRequired {
+        code: u64,
+        client: Client,
+    },
     /// The organization does not let this client sign in, or not for this user. Not retried.
-    ClientBlocked { code: u64, client: Client },
+    ClientBlocked {
+        code: u64,
+        client: Client,
+    },
     /// The operator declined the request.
     Declined,
     /// The code expired before the sign-in finished.

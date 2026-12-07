@@ -4,9 +4,9 @@
 
 use crate::app::{self, analyse, parse_exceptions, Deps};
 use crate::args::{self, Command};
+use crate::auth::{self, Client};
 use crate::build;
 use crate::clouds::{self, https_host, Cloud};
-use crate::auth::{self, Client};
 use crate::encode::{base64url, percent_decode, percent_encode, pkce_challenge, query_pairs};
 use crate::graph::{self, collect, read_all, GraphApi, RawSnapshot, ReadStop, USERS, USERS_PATH};
 use crate::http::{AccessToken, Clock, HttpResponse, NetworkError, Transport};
@@ -1379,7 +1379,9 @@ fn no_client_id_signs_in_with_microsofts_client_in_a_browser() {
     assert_eq!(pair(&run.query, "scope"), auth::scope(&worldwide()));
     assert_eq!(pair(&run.query, "code_challenge_method"), "S256");
     assert_eq!(pair(&run.query, "response_type"), "code");
-    assert!(run.out.contains("names the app Microsoft Graph Command Line Tools"));
+    assert!(run
+        .out
+        .contains("names the app Microsoft Graph Command Line Tools"));
     // The device code flow is not used: one POST, the code redemption, with the same client,
     // redirect URI and scopes.
     assert_eq!(run.net.posts.len(), 1, "{:?}", run.net.posts);
@@ -1405,7 +1407,10 @@ fn no_client_id_signs_in_with_microsofts_client_in_a_browser() {
         .out
         .contains("users 3 (3 enabled), policies 2 (2 counted), cases 107"));
     for (url, auth) in &run.net.gets {
-        assert!(url.starts_with("https://graph.microsoft.com/v1.0/"), "{url}");
+        assert!(
+            url.starts_with("https://graph.microsoft.com/v1.0/"),
+            "{url}"
+        );
         assert_eq!(auth.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
     }
     assert_no_token("stdout", &run.out);
