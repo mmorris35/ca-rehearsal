@@ -16,9 +16,11 @@
 //! never counted as covered.
 
 pub mod gate;
+pub mod mfa;
 pub mod policy;
 pub mod strength;
 
+pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
 pub use strength::{AuthenticationStrengthPolicy, StrengthCatalog};
 
