@@ -1,0 +1,28 @@
+{
+  "doc": "Authentication method modes that are multifactor on their own, and the multi-method combinations that are multifactor. Both lists are the allowedCombinations of the built-in 'Multifactor authentication' authentication strength (id 00000000-0000-0000-0000-000000000002, requirementsSatisfied mfa). A strength combination counts as multifactor only if it is a single listed method, or a set of methods equal (order and spaces ignored) to a listed combination.",
+  "source": "/microsoftgraph/microsoft-graph-docs-contrib | authenticationStrengthPolicy allowedCombinations authenticationMethodModes built-in Multifactor authentication strength | List authenticationStrengthPolicies returns the built-in Multifactor authentication strength with these allowedCombinations",
+  "note": "The Get conditionalAccessPolicy example in the same docs shows the same built-in strength without password,x509CertificateSingleFactor and password,x509CertificateMultiFactor. This file follows the List authenticationStrengthPolicies response; the difference is logged in docs/p2-notes.md.",
+  "singleMethods": [
+    "windowsHelloForBusiness",
+    "fido2",
+    "x509CertificateMultiFactor",
+    "deviceBasedPush",
+    "temporaryAccessPassOneTime",
+    "temporaryAccessPassMultiUse",
+    "federatedMultiFactor"
+  ],
+  "multifactorCombinations": [
+    "password,microsoftAuthenticatorPush",
+    "password,softwareOath",
+    "password,hardwareOath",
+    "password,x509CertificateSingleFactor",
+    "password,x509CertificateMultiFactor",
+    "password,sms",
+    "password,voice",
+    "microsoftAuthenticatorPush,federatedSingleFactor",
+    "softwareOath,federatedSingleFactor",
+    "hardwareOath,federatedSingleFactor",
+    "sms,federatedSingleFactor",
+    "voice,federatedSingleFactor"
+  ]
+}

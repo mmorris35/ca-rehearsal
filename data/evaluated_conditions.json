@@ -1,0 +1,41 @@
+{
+  "doc": "The condition members the matcher evaluates. This file is the only list: src/gate.rs reads it with include_str!. Any present, non-null, non-empty member of conditions that is not listed here (and is not a parent of a listed member) makes every answer about the policy NotEvaluated, naming the member path. Members of grantControls, sessionControls and the policy itself are modelled in code; their unknown members are gated there.",
+  "source": "/microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessConditionSet resource type properties | the condition set has applications, authenticationFlows, clientApplications, clientAppTypes, devices, locations, platforms, servicePrincipalRiskLevels, signInRiskLevels, userRiskLevels, users, insiderRiskLevels",
+  "notEvaluated": {
+    "conditions.applications.includeAuthenticationContextClassReferences": "a sign-in case carries no authentication context request",
+    "conditions.authenticationFlows": "a sign-in case carries no transfer method",
+    "conditions.clientApplications": "workload identities are not users; the matcher evaluates user sign-ins",
+    "conditions.insiderRiskLevels": "a sign-in case carries no insider risk level",
+    "conditions.servicePrincipalRiskLevels": "service principal risk applies to workload identities, not user sign-ins",
+    "conditions.agentIdRiskLevels": "beta; agent identities are not modelled by a sign-in case",
+    "conditions.applications.agentIdServicePrincipalFilter": "beta; agent identities are not modelled by a sign-in case",
+    "conditions.applications.includeAgentIdServicePrincipals": "beta; agent identities are not modelled by a sign-in case",
+    "conditions.applications.excludeAgentIdServicePrincipals": "beta; agent identities are not modelled by a sign-in case"
+  },
+  "members": [
+    "conditions.applications.includeApplications",
+    "conditions.applications.excludeApplications",
+    "conditions.applications.includeUserActions",
+    "conditions.applications.applicationFilter.mode",
+    "conditions.applications.applicationFilter.rule",
+    "conditions.users.includeUsers",
+    "conditions.users.excludeUsers",
+    "conditions.users.includeGroups",
+    "conditions.users.excludeGroups",
+    "conditions.users.includeRoles",
+    "conditions.users.excludeRoles",
+    "conditions.users.includeGuestsOrExternalUsers.guestOrExternalUserTypes",
+    "conditions.users.includeGuestsOrExternalUsers.externalTenants",
+    "conditions.users.excludeGuestsOrExternalUsers.guestOrExternalUserTypes",
+    "conditions.users.excludeGuestsOrExternalUsers.externalTenants",
+    "conditions.clientAppTypes",
+    "conditions.platforms.includePlatforms",
+    "conditions.platforms.excludePlatforms",
+    "conditions.locations.includeLocations",
+    "conditions.locations.excludeLocations",
+    "conditions.devices.deviceFilter.mode",
+    "conditions.devices.deviceFilter.rule",
+    "conditions.signInRiskLevels",
+    "conditions.userRiskLevels"
+  ]
+}
