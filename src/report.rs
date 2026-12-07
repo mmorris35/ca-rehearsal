@@ -42,6 +42,9 @@ pub fn missing_text(m: &Missing) -> String {
         Missing::GroupMembers { group_name, .. } => format!("members of group {group_name}"),
         Missing::ActiveRoles => "active roles".into(),
         Missing::EligibleRoles => "eligible roles".into(),
+        Missing::RoleThroughGroup { role_name, .. } => {
+            format!("role {role_name} through a group (not confirmed to count as active)")
+        }
         Missing::Member { member } => format!("member {member}"),
     }
 }
@@ -616,6 +619,12 @@ pub fn report_html(report: &CoverageReport) -> String {
         s.push_str(&table_row(&[k.to_string(), v.to_string()], false));
     }
     s.push_str("</table>\n");
+    if h.matrix_not_evaluated {
+        s.push_str(
+            "<p class=\"warn\">The users read is unavailable: the whole matrix is not \
+             evaluated.</p>\n",
+        );
+    }
     if !report.notes.is_empty() {
         s.push_str("<h2>Not read</h2>\n<ul>\n");
         for n in &report.notes {

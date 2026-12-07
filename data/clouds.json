@@ -1,0 +1,30 @@
+{
+  "_source": "Microsoft Graph national cloud deployments: the Microsoft Entra ID (token service) endpoint and the Microsoft Graph service root of each cloud. See docs/p5a-notes.md. Hosts only: the tool adds https:// and refuses every other host.",
+  "default": "worldwide",
+  "clouds": [
+    {
+      "name": "worldwide",
+      "description": "Microsoft Graph global service",
+      "loginHost": "login.microsoftonline.com",
+      "graphHost": "graph.microsoft.com"
+    },
+    {
+      "name": "usGovernmentL4",
+      "description": "Microsoft Graph for US Government L4",
+      "loginHost": "login.microsoftonline.us",
+      "graphHost": "graph.microsoft.us"
+    },
+    {
+      "name": "usGovernmentL5",
+      "description": "Microsoft Graph for US Government L5",
+      "loginHost": "login.microsoftonline.us",
+      "graphHost": "dod-graph.microsoft.us"
+    },
+    {
+      "name": "china",
+      "description": "Microsoft Graph in the China national cloud",
+      "loginHost": "login.chinacloudapi.cn",
+      "graphHost": "microsoftgraph.chinacloudapi.cn"
+    }
+  ]
+}

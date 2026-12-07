@@ -705,3 +705,152 @@ fn replay_pinned_report() {
         serde_json::to_string_pretty(&got).unwrap()
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// P5a: cases from the tenant's named locations, roles through groups, and an unavailable users
+// read.
+
+const L2: &str = "00000000-0000-4000-8000-000000000902";
+
+#[test]
+fn location_cases_decide_a_policy_that_names_a_location() {
+    let mut p = policy(
+        P1,
+        "Office only",
+        json!({"includeUsers": ["All"]}),
+        &["mfa"],
+    );
+    p["conditions"]["locations"] = json!({"includeLocations": [L1]});
+    let s = snapshot(
+        vec![p],
+        vec![user(U1, "Avery One")],
+        json!({"namedLocations": [
+            {"@odata.type": "#microsoft.graph.ipNamedLocation", "id": L1,
+             "displayName": "Office range", "isTrusted": true},
+            {"@odata.type": "#microsoft.graph.countryNamedLocation", "id": L2,
+             "displayName": "Home country", "countriesAndRegions": ["ZZ"]}
+        ]}),
+    );
+    let tenant =
+        ca_rehearsal::tenant_cases(&cases(BROWSER_CASE), &s.named_locations, true, 100).unwrap();
+    let ids: Vec<&str> = tenant.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            format!("unmanaged/windows/browser/trustedNamedLocation/All/location={L1}"),
+            format!("unmanaged/windows/browser/other/All/location={L2}"),
+            "unmanaged/windows/browser/other/All/outsideNamedLocations".to_string(),
+        ]
+    );
+    assert_eq!(tenant[1].countries, ["ZZ"]);
+    let r = run(&s, &tenant);
+    assert_eq!(r.header.cases, 3);
+    let outcome = |case: &str| {
+        r.outcomes
+            .iter()
+            .find(|o| o.case_id == case)
+            .unwrap()
+            .outcome
+            .clone()
+    };
+    // In the named location the policy applies; elsewhere it does not. Never not evaluated.
+    assert_eq!(outcome(ids[0]), PairOutcome::MfaOnly);
+    assert_eq!(outcome(ids[1]), PairOutcome::NothingRequired);
+    assert_eq!(outcome(ids[2]), PairOutcome::NothingRequired);
+    assert_eq!(r.bins.at_rest.not_evaluated, 0);
+    // The same policy against the default kind-only cases: not evaluated (the old reading).
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert!(rows(&r, U1)[0].outcome.is_not_evaluated());
+}
+
+fn group_role_snapshot(group_read: &str) -> TenantSnapshot {
+    snapshot(
+        vec![policy(
+            P1,
+            "Admins",
+            json!({"includeRoles": [R1]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One"), user(U2, "Blake Two")],
+        json!({
+            "roles": [{"templateId": R1, "displayName": "Directory Writer"}],
+            "groups": [group(G1, "Role holders", &[U1], &[U1], group_read)],
+            "groupRoleAssignments": [
+                {"principalId": G1, "roleTemplateId": R1, "kind": "active", "groupId": G1}
+            ]
+        }),
+    )
+}
+
+#[test]
+fn role_through_a_group_is_not_evaluated_until_confirmed() {
+    let r = run(&group_role_snapshot("complete"), &cases(BROWSER_CASE));
+    // U1 is in the role-holding group: not evaluated, naming the role.
+    assert!(matches!(
+        &cell(&r, U1, P1).state,
+        CellState::NotEvaluated {
+            because: Missing::RoleThroughGroup { .. }
+        }
+    ));
+    assert!(rows(&r, U1)[0].outcome.is_not_evaluated());
+    // U2 is not in the group (complete read): decided, not in scope.
+    assert_eq!(cell(&r, U2, P1).state, CellState::NotInScope);
+    assert_eq!(rows(&r, U2)[0].outcome, PairOutcome::NothingRequired);
+    assert!(r
+        .notes
+        .contains(&ca_rehearsal::coverage::ROLES_THROUGH_GROUPS.to_string()));
+    // A partial read of the group leaves U2 undecided too.
+    let r = run(&group_role_snapshot("partial"), &cases(BROWSER_CASE));
+    assert!(matches!(
+        &cell(&r, U2, P1).state,
+        CellState::NotEvaluated { .. }
+    ));
+}
+
+#[test]
+fn unavailable_users_read_marks_the_whole_matrix_not_evaluated() {
+    let mut s = snapshot(
+        vec![policy(
+            P1,
+            "All",
+            json!({"includeUsers": ["All"]}),
+            &["mfa"],
+        )],
+        vec![],
+        json!({}),
+    );
+    s.reads.users = ca_rehearsal::coverage::ReadStatus::Unavailable;
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert!(r.header.matrix_not_evaluated);
+    assert_eq!(r.header.users, 0);
+    assert_eq!(r.bins.at_rest.rows, 0);
+    assert!(r
+        .notes
+        .contains(&ca_rehearsal::coverage::USERS_NOT_READ.to_string()));
+    assert!(report_html(&r).contains("the whole matrix is not"));
+    // A complete read never sets the flag (and the pinned report has no such member).
+    s.reads.users = ca_rehearsal::coverage::ReadStatus::Complete;
+    assert!(!run(&s, &cases(BROWSER_CASE)).header.matrix_not_evaluated);
+}
+
+#[test]
+fn non_user_members_are_counted_in_the_notes() {
+    let mut g = group(G1, "Mixed", &[U1], &[U1], "complete");
+    g["nonUserMembersDropped"] = json!(2);
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "Group",
+            json!({"includeGroups": [G1]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One")],
+        json!({"groups": [g]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.starts_with("group Mixed: 2 members that are not users")));
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::MfaOnly);
+}

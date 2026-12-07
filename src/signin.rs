@@ -38,7 +38,9 @@ pub struct SignInCase {
     /// A conditionalAccessDevicePlatform value, or any other text for an unknown platform.
     pub platform: String,
     pub device_state: DeviceState,
-    /// The named location id the sign-in comes from; `None` when it matches no named location.
+    /// The named location id the sign-in comes from. `None` means the sign-in comes from no
+    /// named location, IP or country (unless `location_kind_only` is set, which says the case
+    /// gives only a network kind and does not say which named location it comes from).
     #[serde(default)]
     pub location: Option<String>,
     /// Whether the location counts as trusted; `None` when the case does not say.

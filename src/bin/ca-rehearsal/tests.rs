@@ -1,0 +1,1172 @@
+//! Tests for the command line. No network: the Graph client and the transport sit behind traits,
+//! and the tests feed recorded JSON pages (the committed synthetic snapshot in
+//! `tests/fixtures/replay-snapshot/`, or pages built here). The clock records its waits.
+
+use crate::app::{self, analyse, parse_exceptions, Deps};
+use crate::args::{self, Command};
+use crate::build;
+use crate::clouds::{self, https_host, Cloud};
+use crate::encode::{base64url, percent_decode, percent_encode, pkce_challenge};
+use crate::graph::{self, collect, read_all, GraphApi, RawSnapshot, ReadStop, USERS, USERS_PATH};
+use crate::http::{AccessToken, Clock, HttpResponse, NetworkError, Transport};
+use crate::limits::Limits;
+use ca_rehearsal::coverage::{
+    Activation, CellState, CoverageReport, Missing, PairOutcome, ReadStatus, ELIGIBLE_NOT_READ,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, Once};
+
+const TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lIn0.SECRET-TOKEN-do-not-print.c2lnbmF0dXJl";
+const TOKEN_MIDDLE: &str = "SECRET-TOKEN-do-not-print";
+const CLIENT: &str = "00000000-0000-4000-8000-000000000123";
+const U1: &str = "00000000-0000-4000-8000-000000000b01";
+const U2: &str = "00000000-0000-4000-8000-000000000b02";
+const U3: &str = "00000000-0000-4000-8000-000000000b03";
+const G1: &str = "00000000-0000-4000-8000-000000000c01";
+const P1: &str = "00000000-0000-4000-8000-000000000f01";
+const L1: &str = "00000000-0000-4000-8000-000000000a01";
+const L2: &str = "00000000-0000-4000-8000-000000000a02";
+
+// ---------------------------------------------------------------------------------------------
+// Fakes.
+
+fn worldwide() -> Cloud {
+    clouds::find("worldwide").unwrap()
+}
+
+fn limits() -> Limits {
+    Limits::from_data()
+}
+
+fn ok(body: &Value) -> HttpResponse {
+    HttpResponse {
+        status: 200,
+        retry_after: None,
+        body: body.to_string(),
+    }
+}
+
+fn answer(status: u16, retry_after: Option<&str>, body: &str) -> HttpResponse {
+    HttpResponse {
+        status,
+        retry_after: retry_after.map(str::to_string),
+        body: body.to_string(),
+    }
+}
+
+/// Recorded Graph answers by URL. Each URL gives its queued answers in order and then repeats
+/// the last one; an unknown URL gives `fallback` (a 404 unless set).
+#[derive(Default)]
+struct Pages {
+    routes: BTreeMap<String, Vec<HttpResponse>>,
+    fallback: Option<HttpResponse>,
+    requested: Vec<String>,
+}
+
+impl Pages {
+    fn route(&mut self, url: &str, r: HttpResponse) {
+        self.routes.entry(url.to_string()).or_default().push(r);
+    }
+
+    fn set(&mut self, url: &str, answers: Vec<HttpResponse>) {
+        self.routes.insert(url.to_string(), answers);
+    }
+
+    /// The pages of a snapshot, and the recorded error status of a read that got none.
+    fn from_snapshot(raw: &RawSnapshot) -> Pages {
+        let mut p = Pages::default();
+        for read in &raw.reads {
+            for page in &read.pages {
+                p.route(&page.url, ok(&page.body));
+            }
+            if let (true, Some(ReadStop::HttpStatus { status, code })) =
+                (read.pages.is_empty(), &read.stop)
+            {
+                let body = json!({"error": {"code": code, "message": "denied"}}).to_string();
+                p.route(&read.url, answer(*status, None, &body));
+            }
+        }
+        p
+    }
+
+    fn answer(&mut self, url: &str) -> HttpResponse {
+        self.requested.push(url.to_string());
+        match self.routes.get_mut(url) {
+            Some(q) if q.len() > 1 => q.remove(0),
+            Some(q) => q[0].clone(),
+            None => self.fallback.clone().unwrap_or_else(|| {
+                answer(
+                    404,
+                    None,
+                    r#"{"error":{"code":"Request_ResourceNotFound"}}"#,
+                )
+            }),
+        }
+    }
+}
+
+impl GraphApi for Pages {
+    fn get(&mut self, url: &str) -> Result<HttpResponse, NetworkError> {
+        Ok(self.answer(url))
+    }
+}
+
+/// The fake network: the sign-in endpoints and the Graph pages.
+struct FakeNet {
+    pages: Pages,
+    token_answers: Vec<HttpResponse>,
+    posts: Vec<String>,
+    /// Every GET: its URL and the Authorization header it carried.
+    gets: Vec<(String, Option<String>)>,
+}
+
+impl FakeNet {
+    fn new(pages: Pages) -> FakeNet {
+        FakeNet {
+            pages,
+            token_answers: vec![token_ok()],
+            posts: Vec::new(),
+            gets: Vec::new(),
+        }
+    }
+}
+
+fn token_ok() -> HttpResponse {
+    ok(&json!({"token_type": "Bearer", "access_token": TOKEN, "expires_in": 3599}))
+}
+
+impl Transport for FakeNet {
+    fn get(
+        &mut self,
+        url: &str,
+        token: Option<&AccessToken>,
+    ) -> Result<HttpResponse, NetworkError> {
+        self.gets
+            .push((url.to_string(), token.map(AccessToken::bearer)));
+        Ok(self.pages.answer(url))
+    }
+
+    fn post_form(
+        &mut self,
+        url: &str,
+        _form: &[(&str, &str)],
+    ) -> Result<HttpResponse, NetworkError> {
+        self.posts.push(url.to_string());
+        if url.ends_with("/devicecode") {
+            return Ok(ok(&json!({
+                "device_code": "device-code-0001",
+                "user_code": "ABCD1234",
+                "verification_uri": "https://login.microsoftonline.com/device",
+                "expires_in": 900,
+                "interval": 5,
+                "message": "To sign in, use a web browser."
+            })));
+        }
+        if url.ends_with("/token") {
+            let next = if self.token_answers.len() > 1 {
+                self.token_answers.remove(0)
+            } else {
+                self.token_answers[0].clone()
+            };
+            return Ok(next);
+        }
+        Ok(answer(404, None, "{}"))
+    }
+}
+
+#[derive(Default)]
+struct FakeClock {
+    sleeps: Vec<u64>,
+}
+
+impl Clock for FakeClock {
+    fn sleep(&mut self, seconds: u64) {
+        self.sleeps.push(seconds);
+    }
+}
+
+struct Run {
+    code: i32,
+    out: String,
+    err: String,
+    sleeps: Vec<u64>,
+}
+
+fn run_cli(net: &mut FakeNet, limits: Limits, argv: &[&str]) -> Run {
+    let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+    let mut clock = FakeClock::default();
+    let mut out: Vec<u8> = Vec::new();
+    let mut err: Vec<u8> = Vec::new();
+    let code = {
+        let mut deps = Deps {
+            transport: net,
+            clock: &mut clock,
+            out: &mut out,
+            err: &mut err,
+            limits,
+        };
+        app::run(&argv, &mut deps)
+    };
+    Run {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+        sleeps: clock.sleeps,
+    }
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let p = std::env::temp_dir().join(format!(
+        "ca-rehearsal-bin-{}-{name}-{n}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&p);
+    p
+}
+
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay-snapshot")
+}
+
+fn fixture() -> RawSnapshot {
+    let text = fs::read_to_string(fixture_dir().join("snapshot.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn live_args(out: &Path) -> Vec<String> {
+    vec![
+        "coverage".into(),
+        "--out".into(),
+        out.display().to_string(),
+        "--client-id".into(),
+        CLIENT.into(),
+        "--tenant".into(),
+        "tenant.example.test".into(),
+    ]
+}
+
+fn run_live(net: &mut FakeNet, limits: Limits, out: &Path) -> Run {
+    let args = live_args(out);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_cli(net, limits, &refs)
+}
+
+fn report_of(raw: &RawSnapshot) -> CoverageReport {
+    analyse(raw, &[], &limits()).unwrap()
+}
+
+fn cell<'a>(r: &'a CoverageReport, user: &str, policy: &str) -> &'a CellState {
+    &r.matrix
+        .iter()
+        .find(|m| m.user_id == user)
+        .and_then(|m| m.cells.iter().find(|c| c.policy_id == policy))
+        .unwrap()
+        .state
+}
+
+fn outcome(r: &CoverageReport, user: &str, case: &str) -> PairOutcome {
+    r.outcomes
+        .iter()
+        .find(|o| o.user_id == user && o.case_id == case && !o.activated)
+        .unwrap()
+        .outcome
+        .clone()
+}
+
+/// Every file under a folder, with its contents.
+fn files(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            let text = fs::read_to_string(&p).unwrap_or_default();
+            out.push((p, text));
+        }
+    }
+    out.sort();
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paging, the page cap, the host check and throttling.
+
+#[test]
+fn paging_follows_next_link_to_the_end() {
+    let cloud = worldwide();
+    let first = cloud.graph_url(USERS_PATH);
+    let second = format!("{first}&$skiptoken=2");
+    let third = format!("{first}&$skiptoken=3");
+    let mut pages = Pages::default();
+    pages.route(
+        &first,
+        ok(&json!({"value": [{"id": U1}], "@odata.nextLink": second})),
+    );
+    pages.route(&second, ok(&json!({"value": [], "@odata.nextLink": third})));
+    pages.route(&third, ok(&json!({"value": [{"id": U2}]})));
+    let mut clock = FakeClock::default();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        USERS,
+        first.clone(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(read.status, ReadStatus::Complete);
+    assert_eq!(read.stop, None);
+    assert_eq!(read.pages.len(), 3);
+    assert_eq!(pages.requested, [first, second, third]);
+    // The committed snapshot's users read has two pages, and the live run reads both.
+    let raw = fixture();
+    let users = raw.reads.iter().find(|r| r.key == USERS).unwrap();
+    assert_eq!(users.pages.len(), 2);
+    assert_eq!(report_of(&raw).header.users, 3);
+}
+
+#[test]
+fn page_cap_marks_the_read_partial_and_the_cells_not_evaluated() {
+    let cloud = worldwide();
+    let raw = fixture();
+    let mut pages = Pages::from_snapshot(&raw);
+    let transitive = cloud.graph_url(&format!("/groups/{G1}/transitiveMembers?$select=id"));
+    let rest = format!("{transitive}&$skiptoken=2");
+    pages.set(
+        &transitive,
+        vec![ok(&json!({
+            "value": [{"@odata.type": "#microsoft.graph.device", "id": "00000000-0000-4000-8000-000000000d01"}],
+            "@odata.nextLink": rest
+        }))],
+    );
+    pages.route(
+        &rest,
+        ok(&json!({"value": [{"@odata.type": "#microsoft.graph.user", "id": U3}]})),
+    );
+    let capped = Limits {
+        max_pages_per_read: 1,
+        ..limits()
+    };
+    let mut clock = FakeClock::default();
+    let read = collect(&mut pages, &mut clock, &cloud, &capped).unwrap();
+    assert!(
+        !pages.requested.contains(&rest),
+        "the capped page was requested"
+    );
+    let group_read = read
+        .reads
+        .iter()
+        .find(|r| r.key == format!("{}{G1}", graph::GROUP_TRANSITIVE))
+        .unwrap();
+    assert_eq!(group_read.status, ReadStatus::Partial);
+    assert_eq!(group_read.stop, Some(ReadStop::PageCap { pages: 1 }));
+    let report = analyse(&read, &[], &capped).unwrap();
+    // U1 is not in the page that was read; the group might still hold them: not evaluated.
+    assert_eq!(
+        cell(&report, U1, P1),
+        &CellState::NotEvaluated {
+            because: Missing::GroupMembers {
+                group_id: G1.into(),
+                group_name: "Emergency access".into()
+            }
+        }
+    );
+    assert!(report
+        .outcomes
+        .iter()
+        .filter(|o| o.user_id == U1)
+        .all(|o| o.outcome.is_not_evaluated()));
+    // Without the cap the same cell is decided.
+    let full = report_of(&raw);
+    assert!(matches!(cell(&full, U1, P1), CellState::InScope { .. }));
+}
+
+#[test]
+fn off_host_next_link_is_refused_without_a_request() {
+    let cloud = worldwide();
+    let first = cloud.graph_url(USERS_PATH);
+    for link in [
+        "https://graph.example.test/v1.0/users?$skiptoken=2",
+        "http://graph.microsoft.com/v1.0/users?$skiptoken=2",
+        "https://graph.microsoft.com:8443/v1.0/users?$skiptoken=2",
+        "https://graph.microsoft.com.example.test/v1.0/users",
+        "https://user@graph.microsoft.com/v1.0/users",
+        "https://graph.microsoft.com\\@example.test/v1.0/users",
+        "//graph.microsoft.com/v1.0/users",
+    ] {
+        let mut pages = Pages::default();
+        pages.route(
+            &first,
+            ok(&json!({"value": [{"id": U1}], "@odata.nextLink": link})),
+        );
+        pages.route(link, ok(&json!({"value": [{"id": U2}]})));
+        let mut clock = FakeClock::default();
+        let read = read_all(
+            &mut pages,
+            &mut clock,
+            &cloud,
+            &limits(),
+            USERS,
+            first.clone(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(read.status, ReadStatus::Partial, "{link}");
+        assert_eq!(read.stop, Some(ReadStop::OffHostLink), "{link}");
+        assert_eq!(pages.requested, std::slice::from_ref(&first), "{link}");
+    }
+    // Through the whole run: the token goes only to the Graph host.
+    let mut raw_pages = Pages::from_snapshot(&fixture());
+    raw_pages.set(
+        &first,
+        vec![ok(&json!({
+            "value": [{"id": U1, "accountEnabled": true}],
+            "@odata.nextLink": "https://graph.example.test/v1.0/users?$skiptoken=2"
+        }))],
+    );
+    let mut net = FakeNet::new(raw_pages);
+    let out = temp_dir("offhost");
+    let run = run_live(&mut net, limits(), &out);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(net
+        .gets
+        .iter()
+        .all(|(u, t)| u.starts_with("https://graph.microsoft.com/") && t.is_some()));
+    assert!(run
+        .err
+        .contains("read users: partial (a nextLink outside the Graph host was refused)"));
+}
+
+#[test]
+fn one_throttle_then_success_completes_the_read() {
+    let cloud = worldwide();
+    let first = cloud.graph_url(USERS_PATH);
+    let mut pages = Pages::default();
+    pages.set(
+        &first,
+        vec![
+            answer(429, Some("7"), r#"{"error":{"code":"TooManyRequests"}}"#),
+            ok(&json!({"value": [{"id": U1}]})),
+        ],
+    );
+    let mut clock = FakeClock::default();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        USERS,
+        first,
+        true,
+    )
+    .unwrap();
+    assert_eq!(read.status, ReadStatus::Complete);
+    assert_eq!(read.pages.len(), 1);
+    assert_eq!(clock.sleeps, [7]);
+}
+
+#[test]
+fn repeated_throttling_marks_the_read_partial() {
+    let cloud = worldwide();
+    let first = cloud.graph_url(USERS_PATH);
+    let second = format!("{first}&$skiptoken=2");
+    let mut pages = Pages::default();
+    pages.route(
+        &first,
+        ok(&json!({"value": [{"id": U1}], "@odata.nextLink": second})),
+    );
+    pages.route(&second, answer(429, Some("1"), "{}"));
+    let mut clock = FakeClock::default();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        USERS,
+        first,
+        true,
+    )
+    .unwrap();
+    let max = limits().max_retries;
+    assert_eq!(read.status, ReadStatus::Partial);
+    assert_eq!(
+        read.stop,
+        Some(ReadStop::Throttled {
+            status: 429,
+            retries: max
+        })
+    );
+    assert_eq!(read.pages.len(), 1, "the page that was read is kept");
+    assert_eq!(clock.sleeps, vec![1; max as usize]);
+    // A first page that is always throttled: partial, never complete and never silently empty.
+    let mut pages = Pages::default();
+    let only = cloud.graph_url("/identity/conditionalAccess/policies");
+    pages.route(&only, answer(503, None, "{}"));
+    let mut clock = FakeClock::default();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        "policies",
+        only,
+        true,
+    )
+    .unwrap();
+    assert_eq!(read.status, ReadStatus::Partial);
+    // No Retry-After: a doubling back-off from data/cli_limits.json.
+    let b = limits().backoff_seconds;
+    assert_eq!(clock.sleeps[..2], [b, 2 * b]);
+    // A Retry-After past the limit is not waited for.
+    let mut pages = Pages::default();
+    let long = (limits().max_retry_after_seconds + 1).to_string();
+    let url = cloud.graph_url("/identity/conditionalAccess/namedLocations");
+    pages.route(&url, answer(429, Some(&long), "{}"));
+    let mut clock = FakeClock::default();
+    let read = read_all(
+        &mut pages,
+        &mut clock,
+        &cloud,
+        &limits(),
+        "namedLocations",
+        url,
+        true,
+    )
+    .unwrap();
+    assert_eq!(read.status, ReadStatus::Partial);
+    assert!(clock.sleeps.is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Unavailable reads.
+
+#[test]
+fn eligible_roles_403_leaves_at_rest_rows_decided() {
+    let raw = fixture();
+    let report = report_of(&raw);
+    assert_eq!(report.reads.eligible_roles, ReadStatus::Unavailable);
+    assert!(report.notes.contains(&ELIGIBLE_NOT_READ.to_string()));
+    assert_eq!(report.header.activated_rows, 0);
+    assert!(report
+        .matrix
+        .iter()
+        .flat_map(|m| &m.cells)
+        .all(|c| c.activated == Activation::NotComputed));
+    // The role holder's at-rest rows from each named location and from outside are decided.
+    let placed: Vec<_> = report
+        .outcomes
+        .iter()
+        .filter(|o| {
+            o.user_id == U2 && (o.case_id.contains("location=") || o.case_id.contains("outside"))
+        })
+        .collect();
+    assert_eq!(placed.len(), 35 * 3);
+    assert!(placed.iter().all(|o| !o.outcome.is_not_evaluated()));
+    assert!(!report.outcomes.iter().any(|o| matches!(
+        &o.outcome,
+        PairOutcome::NotEvaluatedRead {
+            because: Missing::EligibleRoles,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn users_403_makes_the_whole_matrix_not_evaluated() {
+    let raw = fixture();
+    let mut pages = Pages::from_snapshot(&raw);
+    let users = worldwide().graph_url(USERS_PATH);
+    pages.set(
+        &users,
+        vec![answer(
+            403,
+            None,
+            r#"{"error":{"code":"Authorization_RequestDenied","message":"no"}}"#,
+        )],
+    );
+    let mut net = FakeNet::new(pages);
+    let out = temp_dir("users403");
+    let run = run_live(&mut net, limits(), &out);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(run
+        .out
+        .contains("matrix not evaluated (users read unavailable)"));
+    assert!(run
+        .err
+        .contains("read users: unavailable (HTTP 403, Authorization_RequestDenied)"));
+    let snapshot: RawSnapshot =
+        serde_json::from_str(&fs::read_to_string(out.join("snapshot.json")).unwrap()).unwrap();
+    let report = report_of(&snapshot);
+    assert!(report.header.matrix_not_evaluated);
+    assert_eq!(report.header.users, 0);
+    assert_eq!(report.bins.at_rest.rows, 0);
+    assert_eq!(report.bins.at_rest.nothing_required, 0);
+    let matrix = fs::read_to_string(out.join("matrix.csv")).unwrap();
+    assert_eq!(matrix.lines().count(), 1, "header only");
+    assert!(fs::read_to_string(out.join("report.html"))
+        .unwrap()
+        .contains("the whole matrix is not"));
+}
+
+#[test]
+fn incomplete_policies_read_builds_no_report() {
+    let raw = fixture();
+    let mut pages = Pages::from_snapshot(&raw);
+    pages.set(
+        &worldwide().graph_url("/identity/conditionalAccess/policies"),
+        vec![answer(
+            404,
+            None,
+            r#"{"error":{"code":"Request_ResourceNotFound"}}"#,
+        )],
+    );
+    let mut net = FakeNet::new(pages);
+    let out = temp_dir("policies404");
+    let run = run_live(&mut net, limits(), &out);
+    assert_eq!(run.code, 3);
+    assert!(run.err.contains("policies read is unavailable"));
+    assert!(out.join("snapshot.json").exists());
+    assert!(!out.join("report.html").exists());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cases from the tenant.
+
+#[test]
+fn cases_come_from_the_tenants_named_locations() {
+    let report = report_of(&fixture());
+    assert_eq!(report.header.cases, 35 * 3 + 2);
+    let ip = "compliant/windows/browser/trustedNamedLocation/All/location=".to_string() + L1;
+    let country = "compliant/windows/browser/other/All/location=".to_string() + L2;
+    let outside = "compliant/windows/browser/other/All/outsideNamedLocations";
+    let case = |id: &str| report.cases.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(case(&country).countries, ["ZZ"]);
+    assert!(case(outside).outside_named_locations);
+    // The admin policy excludes the office range: decided in every place, never not evaluated.
+    assert_eq!(outcome(&report, U2, &ip), PairOutcome::MfaOnly);
+    assert_eq!(outcome(&report, U2, &country), PairOutcome::Blocked);
+    assert_eq!(outcome(&report, U2, outside), PairOutcome::Blocked);
+    assert_eq!(outcome(&report, U1, &ip), PairOutcome::MfaOnly);
+    // A cap below the tenant's case count stops with a clear message.
+    let small = Limits {
+        max_cases: 50,
+        ..limits()
+    };
+    let err = analyse(&fixture(), &[], &small).unwrap_err().to_string();
+    assert!(err.contains("the tenant gives 107 sign-in cases"), "{err}");
+    assert!(err.contains("more than the cap of 50"), "{err}");
+    assert!(err.contains("maxCases"), "{err}");
+}
+
+#[test]
+fn non_user_members_are_dropped_and_counted() {
+    let report = report_of(&fixture());
+    assert!(report
+        .notes
+        .iter()
+        .any(|n| n.starts_with("group Emergency access: 1 members that are not users")));
+    // The guest in the group is excluded from the MFA policy; the device is not a user.
+    assert!(matches!(cell(&report, U3, P1), CellState::Excluded { .. }));
+    assert_eq!(report.header.users, 3);
+}
+
+#[test]
+fn a_group_that_holds_a_named_role_is_read_and_its_members_are_not_evaluated() {
+    let mut raw = fixture();
+    let g2 = "00000000-0000-4000-8000-000000000c02";
+    let active = raw
+        .reads
+        .iter_mut()
+        .find(|r| r.key == graph::ACTIVE_ROLES)
+        .unwrap();
+    active.pages[0].body["value"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "principalId": g2,
+            "roleDefinitionId": "00000000-0000-4000-8000-000000000e01",
+            "directoryScopeId": "/",
+            "memberType": "Direct",
+            "principal": {"@odata.type": "#microsoft.graph.group", "id": g2}
+        }));
+    assert_eq!(build::groups_to_read(&raw.reads), [G1, g2]);
+    // The group's members were not read: every user the admin policy could reach is undecided,
+    // except the user who holds the role directly.
+    let report = report_of(&raw);
+    assert!(matches!(
+        cell(&report, U1, "00000000-0000-4000-8000-000000000f02"),
+        CellState::NotEvaluated { .. }
+    ));
+    assert!(matches!(
+        cell(&report, U2, "00000000-0000-4000-8000-000000000f02"),
+        CellState::InScope { .. }
+    ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Replay, the output folder and the exception list.
+
+#[test]
+fn replay_gives_the_same_files_as_the_live_run() {
+    let raw = fixture();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let live = temp_dir("live");
+    let run = run_live(&mut net, limits(), &live);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(run
+        .out
+        .contains("To sign in, open https://login.microsoftonline.com/device"));
+    assert!(run.out.contains("ABCD1234"));
+    assert!(run.out.contains(&live.display().to_string()));
+    assert!(run
+        .out
+        .contains("users 3 (3 enabled), policies 2 (2 counted), cases 107"));
+    assert_eq!(run.sleeps, [5], "one poll interval");
+    // Every Graph request went to the Graph host with the token; sign-in only to the login host.
+    assert!(!net.gets.is_empty());
+    for (url, auth) in &net.gets {
+        assert!(
+            url.starts_with("https://graph.microsoft.com/v1.0/"),
+            "{url}"
+        );
+        assert_eq!(auth.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
+    }
+    assert!(net
+        .posts
+        .iter()
+        .all(|u| u.starts_with("https://login.microsoftonline.com/tenant.example.test/")));
+    let live_raw: RawSnapshot =
+        serde_json::from_str(&fs::read_to_string(live.join("snapshot.json")).unwrap()).unwrap();
+    assert_eq!(
+        live_raw, raw,
+        "the live run read exactly the committed pages"
+    );
+
+    let replayed = temp_dir("replay");
+    let mut idle = FakeNet::new(Pages::default());
+    let fixture_path = fixture_dir().display().to_string();
+    let replayed_path = replayed.display().to_string();
+    let run = run_cli(
+        &mut idle,
+        limits(),
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            replayed_path.as_str(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(
+        idle.gets.is_empty() && idle.posts.is_empty(),
+        "replay used the network"
+    );
+    for name in [
+        "snapshot.json",
+        "matrix.csv",
+        "outcomes.csv",
+        "traces.json",
+        "report.html",
+    ] {
+        let a = fs::read_to_string(live.join(name)).unwrap();
+        let b = fs::read_to_string(replayed.join(name)).unwrap();
+        assert!(a == b, "{name} differs between the live run and the replay");
+    }
+}
+
+#[test]
+fn refuses_a_folder_that_is_not_empty() {
+    let out = temp_dir("notempty");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("keep.txt"), "keep").unwrap();
+    let out_path = out.display().to_string();
+    let fixture_path = fixture_dir().display().to_string();
+    let mut net = FakeNet::new(Pages::default());
+    let run = run_cli(
+        &mut net,
+        limits(),
+        &["replay", fixture_path.as_str(), "--out", out_path.as_str()],
+    );
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("exists and is not empty"), "{}", run.err);
+    assert!(!out.join("snapshot.json").exists());
+    // The live command refuses before anyone signs in.
+    let run = run_live(&mut net, limits(), &out);
+    assert_eq!(run.code, 1);
+    assert!(net.posts.is_empty() && net.gets.is_empty());
+    // With --force the folder is used; other files are left alone.
+    let run = run_cli(
+        &mut net,
+        limits(),
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            out_path.as_str(),
+            "--force",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(out.join("report.html").exists());
+    assert_eq!(fs::read_to_string(out.join("keep.txt")).unwrap(), "keep");
+    // An empty folder needs no --force.
+    let empty = temp_dir("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let empty_path = empty.display().to_string();
+    let run = run_cli(
+        &mut net,
+        limits(),
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            empty_path.as_str(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_folder_is_0700_and_files_are_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let raw = fixture();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let out = temp_dir("modes");
+    assert_eq!(run_live(&mut net, limits(), &out).code, 0);
+    assert_eq!(mode(&out), 0o700);
+    let written = files(&out);
+    assert_eq!(written.len(), 5);
+    for (path, _) in &written {
+        assert_eq!(mode(path), 0o600, "{}", path.display());
+    }
+    // A replay with --force into a folder with looser modes tightens them.
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(out.join("report.html"), fs::Permissions::from_mode(0o644)).unwrap();
+    let out_path = out.display().to_string();
+    let fixture_path = fixture_dir().display().to_string();
+    let run = run_cli(
+        &mut net,
+        limits(),
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            out_path.as_str(),
+            "--force",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(mode(&out), 0o700);
+    assert_eq!(mode(&out.join("report.html")), 0o600);
+}
+
+#[test]
+fn exception_list_marks_listed_exceptions_in_both_modes() {
+    assert_eq!(
+        parse_exceptions(&format!(
+            "# comment\n\n{G1}  # group\n{}\n",
+            U1.to_uppercase()
+        ))
+        .unwrap(),
+        [G1.to_string(), U1.to_string()]
+    );
+    assert_eq!(
+        parse_exceptions("# ok\nnot-an-id\n").unwrap_err(),
+        "line 2: expected an object id (a GUID)"
+    );
+    let raw = fixture();
+    assert_eq!(report_of(&raw).header.pairs_with_listed_exception, 0);
+    let listed = analyse(&raw, &[G1.to_string()], &limits()).unwrap();
+    assert!(listed.header.pairs_with_listed_exception > 0);
+    // Through the command line, live and replay.
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay-exceptions.txt");
+    let list_path = list.display().to_string();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let live = temp_dir("exceptions-live");
+    let mut args = live_args(&live);
+    args.extend(["--exceptions".to_string(), list_path.clone()]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    assert_eq!(run_cli(&mut net, limits(), &refs).code, 0);
+    let replayed = temp_dir("exceptions-replay");
+    let fixture_path = fixture_dir().display().to_string();
+    let replayed_path = replayed.display().to_string();
+    let run = run_cli(
+        &mut net,
+        limits(),
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            replayed_path.as_str(),
+            "--exceptions",
+            list_path.as_str(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    // The listed_exception column is the one before the trace key.
+    let listed_rows = |dir: &Path| {
+        fs::read_to_string(dir.join("outcomes.csv"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.rsplit(',').nth(1) == Some("true"))
+            .count()
+    };
+    assert!(listed_rows(&live) > 0);
+    assert_eq!(listed_rows(&live), listed_rows(&replayed));
+    let plain = temp_dir("exceptions-none");
+    let plain_path = plain.display().to_string();
+    let run = run_cli(
+        &mut net,
+        limits(),
+        &[
+            "replay",
+            fixture_path.as_str(),
+            "--out",
+            plain_path.as_str(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(listed_rows(&plain), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Token hygiene and sign-in.
+
+static PANICS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static HOOK: Once = Once::new();
+
+/// Records every panic message (and keeps the default report).
+fn record_panics() {
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Ok(mut p) = PANICS.lock() {
+                p.push(info.to_string());
+            }
+            previous(info);
+        }));
+    });
+}
+
+fn assert_no_token(what: &str, text: &str) {
+    assert!(
+        !text.contains(TOKEN) && !text.contains(TOKEN_MIDDLE),
+        "the token appears in {what}"
+    );
+}
+
+#[test]
+fn token_never_appears_in_output_files_or_errors() {
+    record_panics();
+    assert_no_token(
+        "Debug",
+        &format!("{:?}", AccessToken::new(TOKEN.to_string())),
+    );
+    for (status, code) in [
+        (401, "InvalidAuthenticationToken"),
+        (403, "Authorization_RequestDenied"),
+        (500, "generalException"),
+    ] {
+        // Every Graph answer echoes the token in its message, as a hostile or buggy server might.
+        let body = json!({"error": {"code": code, "message": format!("bad token {TOKEN}"),
+            "innerError": {"request-id": TOKEN}}})
+        .to_string();
+        let pages = Pages {
+            fallback: Some(answer(status, Some(TOKEN), &body)),
+            ..Default::default()
+        };
+        let mut net = FakeNet::new(pages);
+        let out = temp_dir(&format!("hygiene{status}"));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_live(&mut net, limits(), &out)
+        }))
+        .expect("the run panicked");
+        assert_no_token("stdout", &run.out);
+        assert_no_token("stderr", &run.err);
+        for (path, text) in files(&out) {
+            assert_no_token(&path.display().to_string(), &text);
+        }
+        assert!(
+            run.err.contains(&format!("HTTP {status}")) && run.err.contains(code),
+            "{status}: {}",
+            run.err
+        );
+        assert!(
+            !run.err.contains("bad token"),
+            "a server message was printed"
+        );
+        if status == 401 {
+            assert_eq!(run.code, 1);
+            assert!(run
+                .err
+                .contains("Graph refused the token: HTTP 401 (InvalidAuthenticationToken)"));
+            assert!(files(&out).is_empty(), "nothing is written after a 401");
+            assert_eq!(net.gets.len(), 1, "the run stops at the first 401");
+        } else {
+            assert_eq!(run.code, 3);
+            assert!(out.join("snapshot.json").exists());
+        }
+    }
+    // A token-service error that echoes the token is reported by its codes only.
+    let mut net = FakeNet::new(Pages::default());
+    net.token_answers = vec![answer(
+        400,
+        None,
+        &json!({"error": "invalid_grant", "error_description": format!("AADSTS70000 {TOKEN}"),
+            "error_codes": [70000]})
+        .to_string(),
+    )];
+    let run = run_live(&mut net, limits(), &temp_dir("hygiene-signin"));
+    assert_eq!(run.code, 1);
+    assert_no_token("stderr", &run.err);
+    assert!(
+        run.err.contains("HTTP 400 (invalid_grant) AADSTS70000"),
+        "{}",
+        run.err
+    );
+    for message in PANICS.lock().unwrap().iter() {
+        assert_no_token("a panic message", message);
+    }
+}
+
+#[test]
+fn conditional_access_block_of_the_device_code_flow_is_reported_once() {
+    let mut net = FakeNet::new(Pages::default());
+    net.token_answers = vec![
+        answer(
+            400,
+            None,
+            r#"{"error":"authorization_pending","error_codes":[70016]}"#,
+        ),
+        answer(
+            400,
+            None,
+            r#"{"error":"invalid_grant","error_description":"AADSTS53003: blocked","error_codes":[53003]}"#,
+        ),
+    ];
+    let run = run_live(&mut net, limits(), &temp_dir("cablock"));
+    assert_eq!(run.code, 1);
+    assert!(run
+        .err
+        .contains("Conditional Access in your tenant blocked this sign-in"));
+    assert!(run.err.contains("--browser"));
+    assert!(run.err.contains("Not retrying"));
+    // One device code request and two polls: no loop after the block, and no Graph request.
+    assert_eq!(net.posts.len(), 3);
+    assert!(net.gets.is_empty());
+    assert_eq!(run.sleeps, [5, 5]);
+}
+
+#[test]
+fn declined_and_expired_device_codes_stop_polling() {
+    for (error, text) in [
+        ("authorization_declined", "declined"),
+        ("expired_token", "expired"),
+    ] {
+        let mut net = FakeNet::new(Pages::default());
+        net.token_answers = vec![answer(400, None, &json!({"error": error}).to_string())];
+        let run = run_live(&mut net, limits(), &temp_dir("declined"));
+        assert_eq!(run.code, 1);
+        assert!(run.err.contains(text), "{}", run.err);
+        assert_eq!(net.posts.len(), 2);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Clouds, arguments and encoders.
+
+#[test]
+fn clouds_are_data_and_hosts_match_exactly() {
+    let all = clouds::all();
+    assert_eq!(clouds::default_name(), "worldwide");
+    assert!(all.len() >= 4);
+    for c in &all {
+        for host in [&c.login_host, &c.graph_host] {
+            assert_eq!(host, &host.to_ascii_lowercase());
+            assert!(!host.contains(['/', ':', '@']), "{host}");
+            assert_eq!(
+                https_host(&format!("https://{host}/x")).as_deref(),
+                Some(host.as_str())
+            );
+        }
+    }
+    let cloud = worldwide();
+    assert!(cloud.graph_url_allowed("https://graph.microsoft.com/v1.0/users"));
+    assert!(cloud.graph_url_allowed("HTTPS://Graph.Microsoft.com/v1.0/users"));
+    assert!(!cloud.graph_url_allowed("https://login.microsoftonline.com/x"));
+    assert!(!cloud.login_url_allowed("https://graph.microsoft.com/x"));
+    let us = clouds::find("usGovernmentL5").unwrap();
+    assert!(!us.graph_url_allowed("https://graph.microsoft.com/v1.0/users"));
+    assert_eq!(
+        crate::auth::scope(&us),
+        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/Directory.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
+    );
+}
+
+#[test]
+fn arguments_require_a_client_id_and_refuse_bad_values() {
+    let parse = |a: &[&str]| args::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(parse(&[]).unwrap(), Command::Help);
+    let err = parse(&["coverage", "--out", "x"]).unwrap_err();
+    assert!(err.contains("--client-id is required"), "{err}");
+    assert!(parse(&["coverage", "--out", "x", "--client-id", "abc"]).is_err());
+    let base = ["coverage", "--out", "x", "--client-id", CLIENT];
+    let Command::Live(a) = parse(&base).unwrap() else {
+        panic!("not a live command")
+    };
+    assert_eq!(a.tenant, "organizations");
+    assert_eq!(a.cloud, "worldwide");
+    assert!(!a.browser && !a.force);
+    for bad in [
+        &["--tenant", "common"][..],
+        &["--tenant", "a/b"][..],
+        &["--cloud", "elsewhere"][..],
+        &["--frobnicate"][..],
+        &["--out", "y"][..],
+    ] {
+        let mut v = base.to_vec();
+        v.extend_from_slice(bad);
+        assert!(parse(&v).is_err(), "{bad:?}");
+    }
+    assert!(parse(&["replay", "--out", "x"]).is_err());
+    let Command::Replay(r) = parse(&["replay", "snap", "--out", "x", "--force"]).unwrap() else {
+        panic!("not a replay command")
+    };
+    assert!(r.force);
+}
+
+#[test]
+fn encoders_match_known_values() {
+    let cases: [(&str, &str); 5] = [
+        ("", ""),
+        ("f", "Zg"),
+        ("fo", "Zm8"),
+        ("foo", "Zm9v"),
+        ("foob", "Zm9vYg"),
+    ];
+    for (plain, encoded) in cases {
+        assert_eq!(base64url(plain.as_bytes()), encoded);
+    }
+    assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
+    // PKCE S256: base64url (no padding) of SHA-256 of the verifier. Expected value computed
+    // independently with a standard library (base64.urlsafe_b64encode(hashlib.sha256(v))).
+    assert_eq!(
+        pkce_challenge("dBjftJeZ4CVP-mJ92ZbiF8ksbB2UnYc0p8-5Ye2wBsY"),
+        "q96XQvSH0oP7B6cAASii1pKZHajd7s1T7U6FB9LPrSM"
+    );
+    let s = "https://graph.microsoft.com/Policy.Read.All openid";
+    assert_eq!(
+        percent_encode(s),
+        "https%3A%2F%2Fgraph.microsoft.com%2FPolicy.Read.All%20openid"
+    );
+    assert_eq!(percent_decode(&percent_encode(s)), s);
+    assert_eq!(percent_decode("a+b%2"), "a b%2");
+}

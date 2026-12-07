@@ -1,0 +1,199 @@
+//! The command line.
+
+use crate::clouds;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+pub const USAGE: &str = "\
+ca-rehearsal: read-only Conditional Access coverage report
+
+Usage:
+  ca-rehearsal coverage --out <folder> --client-id <id> [--tenant <tenant>] [--cloud <cloud>]
+                        [--browser] [--exceptions <file>] [--force]
+  ca-rehearsal replay <snapshot-folder> --out <folder> [--exceptions <file>] [--force]
+  ca-rehearsal --help
+
+coverage   signs in as you (device code flow, or --browser), reads the tenant from Microsoft
+           Graph with read-only delegated permissions, and writes the report to <folder>.
+replay     re-runs the analysis from the snapshot.json in <snapshot-folder>, with no network.
+
+--client-id   the application (client) id of your public client app registration (required).
+--tenant      your tenant id or domain name (default: organizations).
+--cloud       worldwide (default), usGovernmentL4, usGovernmentL5 or china (data/clouds.json).
+--browser     sign in with a browser on this computer instead of the device code flow.
+--exceptions  a file of object ids you mark as intended exceptions, one per line (# comments).
+--force       write into an existing folder that is not empty.
+
+The output folder holds every user's sign-in name and group memberships: treat it as sensitive
+directory data.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveArgs {
+    pub out: PathBuf,
+    pub client_id: String,
+    pub tenant: String,
+    pub cloud: String,
+    pub browser: bool,
+    pub exceptions: Option<PathBuf>,
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayArgs {
+    pub snapshot: PathBuf,
+    pub out: PathBuf,
+    pub exceptions: Option<PathBuf>,
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Help,
+    Live(LiveArgs),
+    Replay(ReplayArgs),
+}
+
+struct Parsed {
+    values: BTreeMap<String, String>,
+    flags: BTreeSet<String>,
+    positional: Vec<String>,
+}
+
+fn options(args: &[String], with_value: &[&str], flags: &[&str]) -> Result<Parsed, String> {
+    let mut p = Parsed {
+        values: BTreeMap::new(),
+        flags: BTreeSet::new(),
+        positional: Vec::new(),
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            p.positional.push(a.clone());
+            continue;
+        }
+        let name = a.as_str();
+        if flags.contains(&name) {
+            if !p.flags.insert(name.to_string()) {
+                return Err(format!("{name} given twice"));
+            }
+        } else if with_value.contains(&name) {
+            let value = it
+                .next()
+                .filter(|v| !v.starts_with("--"))
+                .ok_or_else(|| format!("{name} needs a value"))?;
+            if p.values.insert(name.to_string(), value.clone()).is_some() {
+                return Err(format!("{name} given twice"));
+            }
+        } else {
+            return Err(format!("unknown option {name}"));
+        }
+    }
+    Ok(p)
+}
+
+/// A GUID: 36 characters, hex digits and four dashes in their places.
+pub fn is_guid(s: &str) -> bool {
+    s.len() == 36
+        && s.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// A tenant id or domain name, or `organizations`. `common` and `consumers` are refused: the
+/// reads need a work or school account, and the device code flow is not supported there.
+// doc: /websites/learn_microsoft_en-us_entra_identity-platform | OAuth 2.0 device authorization grant flow devicecode endpoint request parameters client_id scope response user_code device_code verification_uri interval message | tenant can be /common, /consumers, /organizations, or the directory tenant in GUID or friendly name format; the device code sample notes the flow is not supported under /common or /consumers
+fn check_tenant(t: &str) -> Result<(), String> {
+    if t.eq_ignore_ascii_case("common") || t.eq_ignore_ascii_case("consumers") {
+        return Err(format!(
+            "--tenant {t} is not accepted: use your tenant id, a domain name, or organizations"
+        ));
+    }
+    let ok = !t.is_empty()
+        && t.len() <= 253
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err("--tenant must be a tenant id or a domain name".into())
+    }
+}
+
+fn live(args: &[String]) -> Result<Command, String> {
+    let mut p = options(
+        args,
+        &[
+            "--out",
+            "--client-id",
+            "--tenant",
+            "--cloud",
+            "--exceptions",
+        ],
+        &["--browser", "--force"],
+    )?;
+    if let Some(extra) = p.positional.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    let out = p.values.remove("--out").ok_or("--out is required")?;
+    let client_id = p.values.remove("--client-id").ok_or(
+        "--client-id is required: the application (client) id of your public client app \
+         registration (see the README, section Command line)",
+    )?;
+    if !is_guid(&client_id) {
+        return Err("--client-id must be an application (client) id (a GUID)".into());
+    }
+    let tenant = p
+        .values
+        .remove("--tenant")
+        .unwrap_or_else(|| "organizations".into());
+    check_tenant(&tenant)?;
+    let cloud = p
+        .values
+        .remove("--cloud")
+        .unwrap_or_else(clouds::default_name);
+    if clouds::find(&cloud).is_none() {
+        let names: Vec<String> = clouds::all().into_iter().map(|c| c.name).collect();
+        return Err(format!(
+            "unknown cloud {cloud}; data/clouds.json lists {}",
+            names.join(", ")
+        ));
+    }
+    Ok(Command::Live(LiveArgs {
+        out: PathBuf::from(out),
+        client_id,
+        tenant,
+        cloud,
+        browser: p.flags.contains("--browser"),
+        exceptions: p.values.remove("--exceptions").map(PathBuf::from),
+        force: p.flags.contains("--force"),
+    }))
+}
+
+fn replay(args: &[String]) -> Result<Command, String> {
+    let mut p = options(args, &["--out", "--exceptions"], &["--force"])?;
+    let [snapshot] = p.positional.as_slice() else {
+        return Err("replay takes one snapshot folder".into());
+    };
+    let snapshot = PathBuf::from(snapshot);
+    let out = p.values.remove("--out").ok_or("--out is required")?;
+    Ok(Command::Replay(ReplayArgs {
+        snapshot,
+        out: PathBuf::from(out),
+        exceptions: p.values.remove("--exceptions").map(PathBuf::from),
+        force: p.flags.contains("--force"),
+    }))
+}
+
+/// Parses the arguments after the program name.
+pub fn parse(args: &[String]) -> Result<Command, String> {
+    let Some(first) = args.first() else {
+        return Ok(Command::Help);
+    };
+    match first.as_str() {
+        "-h" | "--help" | "help" => Ok(Command::Help),
+        "coverage" => live(&args[1..]),
+        "replay" => replay(&args[1..]),
+        other => Err(format!("unknown command {other}")),
+    }
+}
