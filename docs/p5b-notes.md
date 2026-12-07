@@ -306,3 +306,11 @@ because the browser is the default.
 - The code has not been compiled here (no toolchain). The browser twins use real loopback
   sockets on `127.0.0.1` (and `localhost`) with short real waits. A test machine without loopback
   networking would fail them.
+
+## Live check, 2026-12-07 (outside the sandbox)
+
+Redirect check for the default client without signing anyone in: an authorize request with prompt=none, which Entra answers by validating the redirect first. A redirect it accepts comes back as a 302 to that address with error=login_required; one it rejects gets an error page and no redirect.
+- http://localhost:54321/ and http://localhost: accepted (302 with login_required). Any port works on localhost, as the code assumes.
+- http://127.0.0.1:54321/: rejected (error page, no redirect). The loopback must stay on localhost.
+- https://evil.example.com/cb: rejected (the negative control).
+Device code sign-in with the default client was also run against a test tenant (work account).
