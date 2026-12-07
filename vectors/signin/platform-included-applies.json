@@ -1,0 +1,83 @@
+{
+  "name": "platform-included-applies",
+  "policies": [
+    {
+      "id": "00000000-0000-0000-0000-000000000033",
+      "templateId": null,
+      "displayName": "Policy 33",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabled",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": {
+          "includePlatforms": [
+            "android",
+            "iOS"
+          ],
+          "excludePlatforms": []
+        },
+        "locations": null,
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": null,
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "block"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    }
+  ],
+  "case": {
+    "application": "00000000-0000-0000-0000-000000000080",
+    "clientAppType": "browser",
+    "platform": "android",
+    "deviceState": "unmanaged",
+    "location": null
+  },
+  "account": {
+    "id": "00000000-0000-0000-0000-000000000050",
+    "guest": false,
+    "groups": [
+      "00000000-0000-0000-0000-000000000060"
+    ],
+    "roles": []
+  },
+  "expected": {
+    "outcome": "blocked"
+  }
+}

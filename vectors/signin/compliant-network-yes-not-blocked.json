@@ -1,0 +1,101 @@
+{
+  "name": "compliant-network-yes-not-blocked",
+  "policies": [
+    {
+      "id": "00000000-0000-0000-0000-000000000032",
+      "templateId": null,
+      "displayName": "Policy 32",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabled",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": null,
+        "locations": {
+          "includeLocations": [
+            "All"
+          ],
+          "excludeLocations": [
+            "3d46dbda-8382-466a-856d-eb00cbc6b910"
+          ]
+        },
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": null,
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "block"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    }
+  ],
+  "case": {
+    "application": "00000000-0000-0000-0000-000000000080",
+    "clientAppType": "browser",
+    "platform": "windows",
+    "deviceState": "unmanaged",
+    "location": null,
+    "compliantNetwork": true
+  },
+  "account": {
+    "id": "00000000-0000-0000-0000-000000000050",
+    "guest": false,
+    "groups": [
+      "00000000-0000-0000-0000-000000000060"
+    ],
+    "roles": []
+  },
+  "expected": {
+    "outcome": "nothingRequired",
+    "policies": {
+      "00000000-0000-0000-0000-000000000032": {
+        "doesNotApply": {
+          "by": "condition",
+          "condition": "conditions.locations.excludeLocations",
+          "policyValue": [
+            "3d46dbda-8382-466a-856d-eb00cbc6b910"
+          ],
+          "caseValue": {
+            "location": null,
+            "trustedLocation": null,
+            "compliantNetwork": true
+          }
+        }
+      }
+    }
+  }
+}

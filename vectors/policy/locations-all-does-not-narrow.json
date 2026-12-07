@@ -1,0 +1,63 @@
+{
+  "name": "locations-all-does-not-narrow",
+  "policy": {
+    "id": "00000000-0000-0000-0000-000000000010",
+    "templateId": null,
+    "displayName": "MFA for all users and all applications",
+    "createdDateTime": "2026-01-01T00:00:00Z",
+    "modifiedDateTime": "2026-01-02T00:00:00Z",
+    "state": "enabled",
+    "conditions": {
+      "userRiskLevels": [],
+      "signInRiskLevels": [],
+      "clientAppTypes": [
+        "all"
+      ],
+      "servicePrincipalRiskLevels": [],
+      "insiderRiskLevels": null,
+      "authenticationFlows": null,
+      "platforms": null,
+      "locations": {
+        "includeLocations": [
+          "All"
+        ],
+        "excludeLocations": []
+      },
+      "devices": null,
+      "clientApplications": null,
+      "applications": {
+        "includeApplications": [
+          "All"
+        ],
+        "excludeApplications": [],
+        "includeUserActions": [],
+        "includeAuthenticationContextClassReferences": [],
+        "applicationFilter": null
+      },
+      "users": {
+        "includeUsers": [
+          "All"
+        ],
+        "excludeUsers": [
+          "00000000-0000-0000-0000-000000000051"
+        ],
+        "includeGroups": [],
+        "excludeGroups": [],
+        "includeRoles": [],
+        "excludeRoles": [],
+        "includeGuestsOrExternalUsers": null,
+        "excludeGuestsOrExternalUsers": null
+      }
+    },
+    "grantControls": {
+      "operator": "OR",
+      "builtInControls": [
+        "mfa"
+      ],
+      "customAuthenticationFactors": [],
+      "termsOfUse": []
+    },
+    "sessionControls": null
+  },
+  "expected": "yes"
+}

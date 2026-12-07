@@ -11,6 +11,18 @@ Status: early. The library skeleton and the CI gates are in place; the views are
 
 It signs in as you with read-only delegated permissions, writes a local report, and sends nothing anywhere else.
 
+## Matcher
+
+The matcher reads Graph `conditionalAccessPolicy` JSON and answers two questions:
+
+- per policy, does it require MFA on every sign-in (`requires_mfa_on_every_sign_in`);
+- per sign-in case, which policies apply and what they require together (`evaluate`): blocked, MFA
+  and a device control, MFA only, a device control only, nothing, or not evaluated.
+
+A condition it does not evaluate is reported by its member path and never counted as covered. The
+evaluated members are listed in `data/evaluated_conditions.json`; test vectors are in `vectors/`.
+Sources and decisions: [docs/p2-notes.md](docs/p2-notes.md).
+
 ## Neutral-name gate
 
 CI refuses a fixed list of names in the tree, the commit messages and the pull request text (`ci/neutral_names.py`). The list is stored as SHA-256 hashes in `ci/denylist.sha256`. That keeps the names out of the plain text; it is not secret, because a short word is easy to recover from its hash.
