@@ -1,6 +1,6 @@
 [package]
 name = "ca_rehearsal"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 edition = "2021"
 license = "MIT"
 description = "Read-only Microsoft Entra Conditional Access rehearsal and coverage analysis"
@@ -13,3 +13,4 @@ path = "src/lib.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"

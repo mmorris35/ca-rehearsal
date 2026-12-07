@@ -174,7 +174,9 @@ pub enum Missing {
     EligibleRoles,
     /// A policy member under `conditions.users` (or the policy root) the matcher does not
     /// evaluate.
-    Member { member: String },
+    Member {
+        member: String,
+    },
 }
 
 impl Missing {
@@ -197,7 +199,10 @@ pub enum ScopePath {
         nested: Option<bool>,
     },
     /// An active role (at rest), or an eligible role in an activated row.
-    Role { id: String, name: String },
+    Role {
+        id: String,
+        name: String,
+    },
     GuestType {
         #[serde(rename = "guestType")]
         guest_type: String,
@@ -922,9 +927,10 @@ fn one_state(at_rest: &CellState, activated: &Activation) -> CellState {
     match at_rest {
         CellState::NotInScope => match activated {
             Activation::Computed {
-                state: CellState::InScope {
-                    via: ScopePath::Role { id, name },
-                },
+                state:
+                    CellState::InScope {
+                        via: ScopePath::Role { id, name },
+                    },
             } => CellState::InScopeWhenActivated {
                 role_id: id.clone(),
                 role_name: name.clone(),
@@ -1011,9 +1017,8 @@ pub fn coverage(
             }
         })
         .collect();
-    policies.sort_by(|a, b| {
-        (a.name.as_str(), a.id.as_str()).cmp(&(b.name.as_str(), b.id.as_str()))
-    });
+    policies
+        .sort_by(|a, b| (a.name.as_str(), a.id.as_str()).cmp(&(b.name.as_str(), b.id.as_str())));
     let mapped: Vec<&Policy> = policies
         .iter()
         .filter(|e| e.mapped)

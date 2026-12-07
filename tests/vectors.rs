@@ -2,7 +2,7 @@
 //! with the names of the vectors that disagree.
 
 use ca_rehearsal::{
-    evaluate, gate, Alternative, requires_mfa_on_every_sign_in, Account, ApplicationSuites,
+    evaluate, gate, requires_mfa_on_every_sign_in, Account, Alternative, ApplicationSuites,
     AuthenticationStrengthPolicy, CanBeMet, EvaluateOptions, MfaAnswer, Outcome, Policy,
     PolicyResult, SignInCase, StrengthCatalog,
 };

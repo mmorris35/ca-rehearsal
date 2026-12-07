@@ -30,8 +30,7 @@ Part B (P4, coverage):
   (browser 3 devices x 6 platforms = 18; mobile apps and desktop clients 3 x 5 = 15; the two legacy
   client kinds = 2; the two other network kinds x 2 device states = 4).
 - `src/report.rs`: matrix CSV, outcomes CSV, traces JSON, report JSON, and the HTML report.
-- `src/sha256.rs`: SHA-256 written from the Secure Hash Standard description, constants derived from the primes, so the
-  trace keys need no new dependency (no toolchain or registry was available to add one).
+- `src/sha256.rs`: a thin wrapper over the `sha2` crate for the trace keys. (The sandboxed writer first wrote SHA-256 by hand because it could not add a crate offline; it was replaced by the crate before review, and the known-digest test was kept.)
 - `tests/coverage.rs` (20 tests) and the pinned replay fixture in `tests/fixtures/`.
 
 ## Context7 calls

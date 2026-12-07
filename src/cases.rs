@@ -223,11 +223,9 @@ fn expand(table: &Table) -> Result<Vec<CaseSpec>, CasesError> {
     }
     let lists: Vec<Vec<Option<String>>> = KEYS
         .iter()
-        .map(|key| {
-            match table.values.iter().find(|(k, _, _)| k == key) {
-                Some((_, values, _)) => values.iter().cloned().map(Some).collect(),
-                None => vec![None],
-            }
+        .map(|key| match table.values.iter().find(|(k, _, _)| k == key) {
+            Some((_, values, _)) => values.iter().cloned().map(Some).collect(),
+            None => vec![None],
         })
         .collect();
     let mut combos: Vec<Vec<Option<String>>> = vec![Vec::new()];

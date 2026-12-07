@@ -110,9 +110,7 @@ pub fn outcome_text(o: &PairOutcome) -> &'static str {
         PairOutcome::MfaOnly => "MFA only",
         PairOutcome::DeviceOnly => "device only",
         PairOutcome::NothingRequired => "nothing required",
-        PairOutcome::NotEvaluated { .. } | PairOutcome::NotEvaluatedRead { .. } => {
-            "not evaluated"
-        }
+        PairOutcome::NotEvaluated { .. } | PairOutcome::NotEvaluatedRead { .. } => "not evaluated",
     }
 }
 
@@ -144,9 +142,7 @@ fn alternative_text(a: &Option<Alternative>) -> String {
         None => String::new(),
         Some(Alternative::NoneAvailable) => "no other accepted control is available".into(),
         Some(Alternative::Unknown { path }) => format!("undecided: {path}"),
-        Some(v @ Alternative::Available { .. }) => {
-            serde_json::to_string(v).unwrap_or_default()
-        }
+        Some(v @ Alternative::Available { .. }) => serde_json::to_string(v).unwrap_or_default(),
     }
 }
 
@@ -184,10 +180,11 @@ fn path_object(state: &CellState, user_id: &str) -> (String, String) {
             return (role_id.clone(), role_name.clone())
         }
         CellState::NotEvaluated {
-            because: Missing::GroupMembers {
-                group_id,
-                group_name,
-            },
+            because:
+                Missing::GroupMembers {
+                    group_id,
+                    group_name,
+                },
         } => return (group_id.clone(), group_name.clone()),
         _ => return (String::new(), String::new()),
     };
@@ -224,11 +221,7 @@ pub fn matrix_csv(report: &CoverageReport) -> String {
         ]
         .map(String::from),
     );
-    let policies: BTreeMap<&str, _> = report
-        .policies
-        .iter()
-        .map(|p| (p.id.as_str(), p))
-        .collect();
+    let policies: BTreeMap<&str, _> = report.policies.iter().map(|p| (p.id.as_str(), p)).collect();
     for (user, row) in report.users.iter().zip(&report.matrix) {
         for cell in &row.cells {
             let Some(policy) = policies.get(cell.policy_id.as_str()) else {
@@ -306,7 +299,12 @@ pub fn outcomes_csv(report: &CoverageReport) -> String {
             user.user_principal_name.clone(),
             user.account_enabled.to_string(),
             row.case_id.clone(),
-            if row.activated { "activated" } else { "at rest" }.into(),
+            if row.activated {
+                "activated"
+            } else {
+                "at rest"
+            }
+            .into(),
             outcome_text(&row.outcome).into(),
             not_evaluated_text(&row.outcome),
             met.into(),
@@ -586,7 +584,10 @@ pub fn report_html(report: &CoverageReport) -> String {
         "<p class=\"warn\">This report holds every user's sign-in name and group memberships: \
          treat it as sensitive directory data.</p>\n",
     );
-    s.push_str(&format!("<p>{}</p>\n", html_escape(crate::coverage::COMBINATION)));
+    s.push_str(&format!(
+        "<p>{}</p>\n",
+        html_escape(crate::coverage::COMBINATION)
+    ));
     s.push_str("<h2>Header</h2>\n<table>\n");
     for (k, v) in [
         ("users", h.users),
@@ -594,11 +595,17 @@ pub fn report_html(report: &CoverageReport) -> String {
         ("disabled accounts listed (in no bin)", h.disabled_accounts),
         ("policies mapped", h.policies),
         ("policies counted", h.counted_policies),
-        ("report-only policies (never counted)", h.report_only_policies),
+        (
+            "report-only policies (never counted)",
+            h.report_only_policies,
+        ),
         ("disabled policies (not mapped)", h.disabled_policies),
         ("cases", h.cases),
         ("not-evaluated cells", h.not_evaluated_cells),
-        ("pairs with a listed exception", h.pairs_with_listed_exception),
+        (
+            "pairs with a listed exception",
+            h.pairs_with_listed_exception,
+        ),
         (
             "activated pairs with a listed exception",
             h.activated_pairs_with_listed_exception,
@@ -712,7 +719,10 @@ mod tests {
     #[test]
     fn formula_guard_twins() {
         for bad in ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"] {
-            assert!(csv_cell(bad).trim_start_matches('"').starts_with('\''), "{bad:?}");
+            assert!(
+                csv_cell(bad).trim_start_matches('"').starts_with('\''),
+                "{bad:?}"
+            );
         }
         for ok in ["1", "a=b", "group x", ""] {
             assert_eq!(csv_cell(ok), ok);
