@@ -1,4 +1,4 @@
-//! SHA-256, written from the description in FIPS 180-4, so the trace keys need no extra
+//! SHA-256, written from the Secure Hash Standard description, so the trace keys need no extra
 //! dependency. The round constants are the first 32 bits of the fractional parts of the cube
 //! roots of the first 64 primes; the initial hash values those of the square roots of the first
 //! 8 primes.
