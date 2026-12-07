@@ -65,11 +65,17 @@ pub struct SignInCase {
     /// Private (incognito) mode is out of scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<BrowserFamily>,
+    /// True when the case gives only a network kind (for example "a trusted named location" or
+    /// "another network") and no named location id. A policy that names a specific named
+    /// location is then undecided for the case, because the sign-in might come from it. False
+    /// (the default) keeps the reading that `location: None` matches no named location.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub location_kind_only: bool,
 }
 
 /// A browser family, as the docs' table of browsers that can satisfy a device policy sorts them.
 /// The table names browsers by product; the families here are neutral.
-// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | to satisfy a device policy only the listed browsers per operating system are supported: Microsoft's browser on Windows 10+, Windows Server, iOS, Android, macOS and Linux desktop, and some other browsers per operating system; the device check fails in private mode or with cookies disabled
+// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers operating systems satisfy device policy compliant device requirement device authentication private mode cookies disabled | to satisfy a device policy only the listed browsers per operating system are supported: Microsoft's browser on every listed operating system, and some other browsers per operating system; the device check fails in private mode or with cookies disabled
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BrowserFamily {
@@ -790,6 +796,9 @@ fn location_matches(value: &str, case: &SignInCase) -> Option<bool> {
         case.trusted_location
     } else if value.eq_ignore_ascii_case(COMPLIANT_NETWORK_LOCATION_ID) {
         case.compliant_network
+    } else if case.location.is_none() && case.location_kind_only {
+        // doc: /microsoftgraph/microsoft-graph-docs-contrib | namedLocation ipNamedLocation isTrusted countryNamedLocation displayName id conditional access named locations | a named location is an IP range list or a set of countries and regions; trusted is a flag on IP named locations, so a network kind alone does not say which named location a sign-in comes from
+        None
     } else {
         Some(case.location.as_deref() == Some(value))
     }
@@ -1427,16 +1436,16 @@ fn check(bit: u8, case: &SignInCase) -> Check {
 
 /// A device control through a browser depends on the browser family. Without one it stays
 /// undecided. Through any other modern client it is Yes.
-// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | to satisfy a device policy, only the listed browsers per operating system support device authentication; the device check fails in private mode or with cookies disabled
+// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers operating systems satisfy device policy compliant device requirement device authentication private mode cookies disabled | to satisfy a device policy, only the listed browsers per operating system support device authentication; the device check fails in private mode or with cookies disabled
 fn device_client(case: &SignInCase, through_browser: bool) -> Check {
     if !through_browser {
         return Check::Yes;
     }
     match case.browser {
         None => Check::Unknown("case.browser"),
-        // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | Microsoft's browser is listed for Windows 10+, Windows Server, iOS, Android, macOS and Linux desktop; it must be signed in to pass the device identity
+        // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers operating systems satisfy device policy compliant device requirement device authentication private mode cookies disabled | Microsoft's browser is listed for every operating system in the table (Windows client and server, iOS, Android, macOS, Linux desktop); the user must be signed in to it to pass the device identity
         Some(BrowserFamily::Microsoft) => Check::Yes,
-        // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | on iOS with a non-Microsoft device management service, only Microsoft's browser supports device policy; the case does not say which service manages the device
+        // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers operating systems satisfy device policy compliant device requirement device authentication private mode cookies disabled | on iOS with a non-Microsoft device management service, only Microsoft's browser supports device policy; the case does not say which service manages the device
         Some(BrowserFamily::ListedOther) if platform_is(case, &["iOS"]) => {
             Check::Unknown("case.deviceManagement")
         }
@@ -1567,6 +1576,7 @@ mod tests {
             device_attributes: None,
             join_type: None,
             browser: None,
+            location_kind_only: false,
         }
     }
 
@@ -2395,5 +2405,35 @@ mod tests {
             eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
             Some(CanBeMet::Yes)
         );
+    }
+
+    #[test]
+    fn location_kind_only_twins() {
+        const NAMED: &str = "00000000-0000-0000-0000-000000000070";
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({"locations": {"includeLocations": ["All"], "excludeLocations": [NAMED]}})),
+            grant("OR", &["mfa"]),
+        )];
+        let mut c = case(DeviceState::Unmanaged);
+        c.trusted_location = Some(false);
+        c.compliant_network = Some(false);
+        // No location and not kind-only: matches no named location (unchanged reading).
+        assert_eq!(outcome(&p, &c), Outcome::MfaOnly);
+        // Kind only: the named location is undecided.
+        c.location_kind_only = true;
+        assert_eq!(
+            outcome(&p, &c),
+            Outcome::NotEvaluated {
+                policy_id: "p1".into(),
+                condition: "conditions.locations.excludeLocations".into()
+            }
+        );
+        // The case names the id: decided.
+        c.location = Some(NAMED.into());
+        assert_eq!(outcome(&p, &c), Outcome::NothingRequired);
+        c.location = Some("00000000-0000-0000-0000-000000000071".into());
+        assert_eq!(outcome(&p, &c), Outcome::MfaOnly);
     }
 }
