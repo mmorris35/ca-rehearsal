@@ -662,7 +662,10 @@ fn applications(policy: &Policy, case: &SignInCase, suites: &ApplicationSuites) 
         return Step::Pass;
     }
     let mut include_unknown = false;
-    for x in include.iter().filter(|x| !is_guid(x) && x.as_str() != "None") {
+    for x in include
+        .iter()
+        .filter(|x| !is_guid(x) && x.as_str() != "None")
+    {
         match suite_covers(x, app, suites) {
             Some(true) => return Step::Pass,
             Some(false) => {}
@@ -847,7 +850,10 @@ fn attributes_with_join_type(case: &SignInCase) -> Option<Option<DeviceAttribute
         return Some(case.device_attributes.clone());
     };
     let mut attrs = case.device_attributes.clone().unwrap_or_default();
-    match attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case("trustType")) {
+    match attrs
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("trustType"))
+    {
         Some((_, Some(v))) if v == join => {}
         Some(_) => return None,
         None => {
@@ -1194,10 +1200,7 @@ const BUILT_IN_MULTIFACTOR_STRENGTH: &str = "00000000-0000-0000-0000-00000000000
 // doc: /microsoftdocs/entra-docs | authentication strength and require multifactor authentication cannot be used together same policy grant | the built-in Multifactor authentication strength is equivalent to the Require multifactor authentication control
 fn custom_strength_needed(set: u8, grants: &[Grant]) -> bool {
     grants.iter().any(|g| {
-        let needs_mfa = !g
-            .alternatives
-            .iter()
-            .any(|a| a & !set == 0 && a & MFA == 0);
+        let needs_mfa = !g.alternatives.iter().any(|a| a & !set == 0 && a & MFA == 0);
         needs_mfa
             && matches!(
                 control_for(MFA, &g.demand.controls),
@@ -1210,15 +1213,12 @@ fn custom_strength_needed(set: u8, grants: &[Grant]) -> bool {
 /// The policy (first by id) that needs `bit` within `set`: none of its alternatives inside the
 /// set does without it. Returns its id and the control, as written, that carries the bit.
 fn requiring_policy(bit: u8, set: u8, grants: &[Grant]) -> (String, Control) {
-    let needs = |g: &&Grant| {
-        !g.alternatives
+    let needs = |g: &&Grant| !g.alternatives.iter().any(|a| a & !set == 0 && a & bit == 0);
+    let g = grants.iter().find(needs).or_else(|| {
+        grants
             .iter()
-            .any(|a| a & !set == 0 && a & bit == 0)
-    };
-    let g = grants
-        .iter()
-        .find(needs)
-        .or_else(|| grants.iter().find(|g| g.alternatives.iter().any(|a| a & bit != 0)));
+            .find(|g| g.alternatives.iter().any(|a| a & bit != 0))
+    });
     let Some(g) = g else {
         return (String::new(), control_for(bit, &[]));
     };
@@ -1254,7 +1254,14 @@ fn platform_is(case: &SignInCase, names: &[&str]) -> bool {
 
 /// The documented conditionalAccessDevicePlatform values a case can carry.
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessPlatforms includePlatforms excludePlatforms conditionalAccessDevicePlatform values | values: android, iOS, windows, windowsPhone, macOS, linux, all, unknownFutureValue
-const KNOWN_PLATFORMS: [&str; 6] = ["android", "iOS", "windows", "windowsPhone", "macOS", "linux"];
+const KNOWN_PLATFORMS: [&str; 6] = [
+    "android",
+    "iOS",
+    "windows",
+    "windowsPhone",
+    "macOS",
+    "linux",
+];
 
 /// What the docs say about one control for this case.
 fn check(bit: u8, case: &SignInCase) -> Check {
@@ -1867,7 +1874,12 @@ mod tests {
 
     #[test]
     fn can_be_met_twins() {
-        let mfa = [policy("p1", "enabled", all(json!({})), grant("OR", &["mfa"]))];
+        let mfa = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["mfa"]),
+        )];
         let mut c = case(DeviceState::Unmanaged);
         assert_eq!(
             eval_with(&mfa, &c, &EvaluateOptions::new()).can_be_met,
@@ -1893,8 +1905,16 @@ mod tests {
                 path: "case.clientAppType".into()
             })
         );
-        let block = [policy("p1", "enabled", all(json!({})), grant("OR", &["block"]))];
-        assert_eq!(eval_with(&block, &c, &EvaluateOptions::new()).can_be_met, None);
+        let block = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["block"]),
+        )];
+        assert_eq!(
+            eval_with(&block, &c, &EvaluateOptions::new()).can_be_met,
+            None
+        );
         // Nothing required: nothing to meet.
         assert_eq!(
             eval_with(&[], &c, &EvaluateOptions::new()).can_be_met,
@@ -2094,13 +2114,19 @@ mod tests {
             r(include.clone(), &none).condition_path(),
             Some("conditions.applications.includeApplications")
         );
-        assert!(matches!(r(include.clone(), &with), PolicyResult::Applies { .. }));
+        assert!(matches!(
+            r(include.clone(), &with),
+            PolicyResult::Applies { .. }
+        ));
         assert!(matches!(r(include, &other), PolicyResult::DoesNotApply(_)));
         assert_eq!(
             r(exclude.clone(), &none).condition_path(),
             Some("conditions.applications.excludeApplications")
         );
-        assert!(matches!(r(exclude.clone(), &with), PolicyResult::DoesNotApply(_)));
+        assert!(matches!(
+            r(exclude.clone(), &with),
+            PolicyResult::DoesNotApply(_)
+        ));
         assert!(matches!(r(exclude, &other), PolicyResult::Applies { .. }));
     }
 

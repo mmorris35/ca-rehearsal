@@ -171,10 +171,11 @@ fn signin_vectors() {
             condition,
         } = &got.outcome
         {
-            let consistent = condition.split('.').all(|p| !p.is_empty() && !p.contains(' '))
+            let consistent = condition
+                .split('.')
+                .all(|p| !p.is_empty() && !p.contains(' '))
                 && got.policies.iter().any(|t| {
-                    &t.id == policy_id
-                        && t.result.condition_path().is_none_or(|c| c == condition)
+                    &t.id == policy_id && t.result.condition_path().is_none_or(|c| c == condition)
                 });
             if !consistent {
                 failures.push(format!(
