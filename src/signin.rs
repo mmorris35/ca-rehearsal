@@ -60,6 +60,27 @@ pub struct SignInCase {
     // doc: /microsoftdocs/entra-docs | filter for devices trustType values AzureAD ServerAD Workplace meaning joined hybrid registered | trustType is AzureAD for Entra joined, ServerAD for Entra hybrid joined and Workplace for Entra registered devices
     #[serde(default)]
     pub join_type: Option<String>,
+    /// The browser family, for device controls through a browser. `None` when the case does not
+    /// say; a device control through a browser then stays undecided. Ignored for other clients.
+    /// Private (incognito) mode is out of scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<BrowserFamily>,
+}
+
+/// A browser family, as the docs' table of browsers that can satisfy a device policy sorts them.
+/// The table names browsers by product; the families here are neutral.
+// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | to satisfy a device policy only the listed browsers per operating system are supported: Microsoft's browser on Windows 10+, Windows Server, iOS, Android, macOS and Linux desktop, and some other browsers per operating system; the device check fails in private mode or with cookies disabled
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BrowserFamily {
+    /// Microsoft's browser, with the user signed in to it (the docs' note: otherwise it does not
+    /// pass the device identity).
+    Microsoft,
+    /// Another browser the docs' table lists for the device's operating system, set up as the
+    /// table's notes require (for example the single sign-on setting or extension they name).
+    ListedOther,
+    /// A browser the docs' table does not list for the device's operating system.
+    Unlisted,
 }
 
 /// The device `trustType` value of a hybrid joined device.
@@ -208,6 +229,9 @@ pub struct Evaluation {
     /// Blocked or NotEvaluated (there is nothing to meet). The outcome itself still reports what
     /// is required, never Blocked because a requirement can't be met.
     pub can_be_met: Option<CanBeMet>,
+    /// Set only when `can_be_met` is No: whether another accepted requirement can be met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternative: Option<Alternative>,
 }
 
 /// Whether the case can meet the reported requirement.
@@ -249,6 +273,27 @@ pub enum Unmet {
     },
     /// The control supports only some platforms, and not this one.
     UnsupportedPlatform { platform: String },
+    /// A device control through a browser the docs do not list for device policies.
+    UnsupportedBrowser { browser: BrowserFamily },
+}
+
+/// When [`CanBeMet`] is No: whether another requirement the applying policies accept could be
+/// met by this case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Alternative {
+    /// The weakest other requirement that satisfies every applying policy and that the case can
+    /// meet, with the controls (as written in the policies) it is made of.
+    Available {
+        requirement: Outcome,
+        controls: Vec<Control>,
+    },
+    /// No other accepted requirement is known to be met, and at least one is undecided; `path`
+    /// names the case input that would decide it.
+    Unknown { path: String },
+    /// No other accepted control is available: every other requirement the policies accept
+    /// can't be met by this case.
+    NoneAvailable,
 }
 
 /// Application suite name (an `includeApplications`/`excludeApplications` value such as
@@ -330,7 +375,7 @@ pub fn evaluate(
             )),
         }
     }
-    let (outcome, can_be_met) = combine(&enforced, case, catalog);
+    let (outcome, can_be_met, alternative) = combine(&enforced, case, catalog);
     Evaluation {
         policies: enforced
             .into_iter()
@@ -343,6 +388,7 @@ pub fn evaluate(
         disabled,
         outcome,
         can_be_met,
+        alternative,
     }
 }
 
@@ -1067,11 +1113,14 @@ struct Grant<'a> {
     demand: GrantDemand,
 }
 
+/// The combined outcome, whether the case can meet it, and (when it can't) the alternative.
+type Combined = (Outcome, Option<CanBeMet>, Option<Alternative>);
+
 fn combine(
     enforced: &[(&Policy, PolicyResult)],
     case: &SignInCase,
     catalog: &StrengthCatalog,
-) -> (Outcome, Option<CanBeMet>) {
+) -> Combined {
     let mut grants: Vec<Grant> = Vec::new();
     let mut blocked = false;
     for (p, result) in enforced {
@@ -1082,6 +1131,7 @@ fn combine(
                         policy_id: p.id.clone(),
                         condition: condition.clone(),
                     },
+                    None,
                     None,
                 )
             }
@@ -1096,6 +1146,7 @@ fn combine(
                                 condition,
                             },
                             None,
+                            None,
                         )
                     }
                     GrantEval::Block => blocked = true,
@@ -1109,23 +1160,18 @@ fn combine(
         }
     }
     if blocked {
-        return (Outcome::Blocked, None);
+        return (Outcome::Blocked, None, None);
     }
-    let covers = |set: u8| {
-        grants
-            .iter()
-            .all(|g| g.alternatives.iter().any(|a| a & !set == 0))
-    };
     let mut fallback = None;
     for set in CANDIDATES {
-        if !covers(set) {
+        if !covers(set, &grants) {
             continue;
         }
         if fallback.is_none() {
             fallback = Some(set);
         }
         match satisfiable(set, case) {
-            Some(true) => return (outcome_of(set), Some(can_be_met(set, &grants, case))),
+            Some(true) => return chosen(set, &grants, case),
             Some(false) => {}
             None => {
                 let id = grants
@@ -1139,13 +1185,66 @@ fn combine(
                         condition: "grantControls.builtInControls".into(),
                     },
                     None,
+                    None,
                 );
             }
         }
     }
     // No set the case can meet: report the weakest requirement.
-    let set = fallback.unwrap_or(MFA | COMPLIANT | JOINED);
-    (outcome_of(set), Some(can_be_met(set, &grants, case)))
+    chosen(fallback.unwrap_or(MFA | COMPLIANT | JOINED), &grants, case)
+}
+
+/// Whether a requirement set satisfies every applying policy (each through one alternative).
+fn covers(set: u8, grants: &[Grant]) -> bool {
+    grants
+        .iter()
+        .all(|g| g.alternatives.iter().any(|a| a & !set == 0))
+}
+
+/// The outcome for the chosen set, whether the case can meet it, and the alternative when not.
+fn chosen(set: u8, grants: &[Grant], case: &SignInCase) -> Combined {
+    let met = can_be_met(set, grants, case);
+    let alternative = match met {
+        CanBeMet::No { .. } => Some(alternative(set, grants, case)),
+        _ => None,
+    };
+    (outcome_of(set), Some(met), alternative)
+}
+
+/// Whether another requirement set the policies accept can be met by the case. Sets are tried
+/// from weakest to strongest; the first the case can meet is named.
+// doc: /microsoftdocs/entra-docs | grant controls require all the selected controls require one of the selected controls block access custom controls terms of use | with Require one of the selected controls, any one of the selected controls satisfies the policy
+// doc: /microsoftdocs/entra-docs | Exchange ActiveSync legacy authentication require compliant device or multifactor authentication grant controls not supported device state blocked | legacy authentication clients don't support MFA and don't pass device state, so they are blocked by grant controls like requiring MFA or compliant devices
+fn alternative(picked: u8, grants: &[Grant], case: &SignInCase) -> Alternative {
+    let mut unknown = None;
+    for set in CANDIDATES {
+        if set == picked || !covers(set, grants) {
+            continue;
+        }
+        match can_be_met(set, grants, case) {
+            CanBeMet::Yes => {
+                let controls = [MFA, COMPLIANT, JOINED]
+                    .into_iter()
+                    .filter(|bit| set & bit != 0)
+                    .map(|bit| requiring_policy(bit, set, grants).1)
+                    .collect();
+                return Alternative::Available {
+                    requirement: outcome_of(set),
+                    controls,
+                };
+            }
+            CanBeMet::Unknown { path } => {
+                if unknown.is_none() {
+                    unknown = Some(path);
+                }
+            }
+            CanBeMet::No { .. } => {}
+        }
+    }
+    match unknown {
+        Some(path) => Alternative::Unknown { path },
+        None => Alternative::NoneAvailable,
+    }
 }
 
 /// One control's verdict for the case.
@@ -1297,7 +1396,7 @@ fn check(bit: u8, case: &SignInCase) -> Check {
                 // linux (the docs name Ubuntu only) or a platform the docs do not list.
                 return Check::Unknown("case.platform");
             }
-            device_client(browser)
+            device_client(case, browser)
         }
         _ => {
             match case.join_type.as_deref() {
@@ -1321,18 +1420,30 @@ fn check(bit: u8, case: &SignInCase) -> Check {
                     platform: case.platform.clone(),
                 });
             }
-            device_client(browser)
+            device_client(case, browser)
         }
     }
 }
 
-/// A device control through a browser depends on the browser, which the case does not carry.
-// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers device state compliant device policy browser support | only listed browsers satisfy a device policy, and the device check fails in private mode or with cookies disabled
-fn device_client(browser: bool) -> Check {
-    if browser {
-        Check::Unknown("case.browser")
-    } else {
-        Check::Yes
+/// A device control through a browser depends on the browser family. Without one it stays
+/// undecided. Through any other modern client it is Yes.
+// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | to satisfy a device policy, only the listed browsers per operating system support device authentication; the device check fails in private mode or with cookies disabled
+fn device_client(case: &SignInCase, through_browser: bool) -> Check {
+    if !through_browser {
+        return Check::Yes;
+    }
+    match case.browser {
+        None => Check::Unknown("case.browser"),
+        // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | Microsoft's browser is listed for Windows 10+, Windows Server, iOS, Android, macOS and Linux desktop; it must be signed in to pass the device identity
+        Some(BrowserFamily::Microsoft) => Check::Yes,
+        // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers by operating system device policy Microsoft Edge Chrome Firefox Safari device state | on iOS with a non-Microsoft device management service, only Microsoft's browser supports device policy; the case does not say which service manages the device
+        Some(BrowserFamily::ListedOther) if platform_is(case, &["iOS"]) => {
+            Check::Unknown("case.deviceManagement")
+        }
+        Some(BrowserFamily::ListedOther) => Check::Yes,
+        Some(BrowserFamily::Unlisted) => Check::No(Unmet::UnsupportedBrowser {
+            browser: BrowserFamily::Unlisted,
+        }),
     }
 }
 
@@ -1455,6 +1566,7 @@ mod tests {
             user_risk: None,
             device_attributes: None,
             join_type: None,
+            browser: None,
         }
     }
 
@@ -2159,5 +2271,129 @@ mod tests {
             &EvaluateOptions::new(),
         );
         assert_eq!(built_in.can_be_met, Some(CanBeMet::Yes));
+    }
+
+    #[test]
+    fn alternative_twins() {
+        // Exchange ActiveSync facing "mfa OR compliantDevice" on a device that isn't compliant:
+        // MFA is chosen, can't be met, and no other accepted control is available.
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["mfa", "compliantDevice"]),
+        )];
+        let mut c = case(DeviceState::ManagedNotCompliant);
+        c.client_app_type = "exchangeActiveSync".into();
+        let e = eval_with(&p, &c, &EvaluateOptions::new());
+        assert_eq!(e.outcome, Outcome::MfaOnly);
+        assert!(matches!(e.can_be_met, Some(CanBeMet::No { .. })));
+        assert_eq!(e.alternative, Some(Alternative::NoneAvailable));
+        // Twin: a modern client on a compliant device that the platform can't use for the
+        // compliant device control, with MFA accepted too: MFA is available.
+        let mut c = case(DeviceState::Compliant);
+        c.client_app_type = "mobileAppsAndDesktopClients".into();
+        c.platform = "windowsPhone".into();
+        let e = eval_with(&p, &c, &EvaluateOptions::new());
+        assert_eq!(e.outcome, Outcome::DeviceOnly);
+        assert!(matches!(
+            e.can_be_met,
+            Some(CanBeMet::No {
+                reason: Unmet::UnsupportedPlatform { .. },
+                ..
+            })
+        ));
+        assert_eq!(
+            e.alternative,
+            Some(Alternative::Available {
+                requirement: Outcome::MfaOnly,
+                controls: vec![Control::Mfa]
+            })
+        );
+        // Twin: the same case with only device controls accepted; the hybrid joined control
+        // needs a join type the case doesn't give, so the alternative is undecided.
+        let q = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["compliantDevice", "domainJoinedDevice"]),
+        )];
+        assert_eq!(
+            eval_with(&q, &c, &EvaluateOptions::new()).alternative,
+            Some(Alternative::Unknown {
+                path: "case.joinType".into()
+            })
+        );
+        // No alternative is given when the requirement can be met.
+        let c = case(DeviceState::Unmanaged);
+        let e = eval_with(&p, &c, &EvaluateOptions::new());
+        assert_eq!(e.can_be_met, Some(CanBeMet::Yes));
+        assert_eq!(e.alternative, None);
+    }
+
+    #[test]
+    fn browser_twins() {
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["compliantDevice", "mfa"]),
+        )];
+        let mut c = case(DeviceState::Compliant);
+        // Without a browser family the device control through a browser stays undecided.
+        let e = eval_with(&p, &c, &EvaluateOptions::new());
+        assert_eq!(e.outcome, Outcome::DeviceOnly);
+        assert_eq!(
+            e.can_be_met,
+            Some(CanBeMet::Unknown {
+                path: "case.browser".into()
+            })
+        );
+        assert_eq!(e.alternative, None);
+        c.browser = Some(BrowserFamily::Microsoft);
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Yes)
+        );
+        c.browser = Some(BrowserFamily::ListedOther);
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Yes)
+        );
+        c.platform = "iOS".into();
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Unknown {
+                path: "case.deviceManagement".into()
+            })
+        );
+        c.platform = "windows".into();
+        c.browser = Some(BrowserFamily::Unlisted);
+        let e = eval_with(&p, &c, &EvaluateOptions::new());
+        assert_eq!(
+            e.can_be_met,
+            Some(CanBeMet::No {
+                policy_id: "p1".into(),
+                control: Control::Device {
+                    name: "compliantDevice".into()
+                },
+                reason: Unmet::UnsupportedBrowser {
+                    browser: BrowserFamily::Unlisted
+                }
+            })
+        );
+        assert_eq!(
+            e.alternative,
+            Some(Alternative::Available {
+                requirement: Outcome::MfaOnly,
+                controls: vec![Control::Mfa]
+            })
+        );
+        // The browser family is ignored for other clients.
+        c.client_app_type = "mobileAppsAndDesktopClients".into();
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Yes)
+        );
     }
 }

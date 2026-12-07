@@ -25,7 +25,7 @@ pub mod strength;
 pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
 pub use signin::{
-    evaluate, Account, ApplicationSuites, CanBeMet, Control, DeviceState, EvaluateOptions,
+    evaluate, Account, Alternative, ApplicationSuites, BrowserFamily, CanBeMet, Control, DeviceState, EvaluateOptions,
     Evaluation, ExclusionKind, GrantDemand, NotApplying, Outcome, PolicyResult, PolicyTrace,
     SignInCase, Unmet, Via,
 };
