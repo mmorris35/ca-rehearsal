@@ -1,0 +1,9 @@
+{
+  "_source": "Limits of the command-line tool. See docs/p5a-notes.md.",
+  "maxPagesPerRead": 500,
+  "maxRetries": 4,
+  "maxRetryAfterSeconds": 300,
+  "backoffSeconds": 2,
+  "maxCases": 2000,
+  "browserSignInWaitSeconds": 600
+}

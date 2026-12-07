@@ -1,0 +1,303 @@
+{
+  "format": "ca-rehearsal-snapshot",
+  "formatVersion": 1,
+  "cloud": "worldwide",
+  "reads": [
+    {
+      "key": "policies",
+      "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/policies",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-000000000f01",
+                "displayName": "Require MFA for everyone",
+                "state": "enabled",
+                "conditions": {
+                  "users": {
+                    "includeUsers": [
+                      "All"
+                    ],
+                    "excludeGroups": [
+                      "00000000-0000-4000-8000-000000000c01"
+                    ]
+                  },
+                  "applications": {
+                    "includeApplications": [
+                      "All"
+                    ]
+                  },
+                  "clientAppTypes": [
+                    "all"
+                  ]
+                },
+                "grantControls": {
+                  "operator": "OR",
+                  "builtInControls": [
+                    "mfa"
+                  ]
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000f02",
+                "displayName": "Block admins outside the office",
+                "state": "enabled",
+                "conditions": {
+                  "users": {
+                    "includeRoles": [
+                      "00000000-0000-4000-8000-000000000e01"
+                    ]
+                  },
+                  "applications": {
+                    "includeApplications": [
+                      "All"
+                    ]
+                  },
+                  "clientAppTypes": [
+                    "all"
+                  ],
+                  "locations": {
+                    "includeLocations": [
+                      "All"
+                    ],
+                    "excludeLocations": [
+                      "00000000-0000-4000-8000-000000000a01"
+                    ]
+                  }
+                },
+                "grantControls": {
+                  "operator": "OR",
+                  "builtInControls": [
+                    "block"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "namedLocations",
+      "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/namedLocations",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/namedLocations",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#identity/conditionalAccess/namedLocations",
+            "value": [
+              {
+                "@odata.type": "#microsoft.graph.ipNamedLocation",
+                "id": "00000000-0000-4000-8000-000000000a01",
+                "displayName": "Office range",
+                "isTrusted": true,
+                "ipRanges": [
+                  {
+                    "@odata.type": "#microsoft.graph.iPv4CidrRange",
+                    "cidrAddress": "192.0.2.0/24"
+                  }
+                ]
+              },
+              {
+                "@odata.type": "#microsoft.graph.countryNamedLocation",
+                "id": "00000000-0000-4000-8000-000000000a02",
+                "displayName": "Home country",
+                "countriesAndRegions": [
+                  "ZZ"
+                ],
+                "includeUnknownCountriesAndRegions": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "authenticationStrengthPolicies",
+      "url": "https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#policies/authenticationStrengthPolicies",
+            "value": []
+          }
+        }
+      ]
+    },
+    {
+      "key": "users",
+      "url": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users(id,displayName,userPrincipalName,userType,externalUserState,accountEnabled)",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-000000000b01",
+                "displayName": "Avery One",
+                "userPrincipalName": "avery@example.test",
+                "userType": "Member",
+                "externalUserState": null,
+                "accountEnabled": true
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000b02",
+                "displayName": "Blake Two",
+                "userPrincipalName": "blake@example.test",
+                "userType": "Member",
+                "externalUserState": null,
+                "accountEnabled": true
+              }
+            ],
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999&$skiptoken=page2"
+          }
+        },
+        {
+          "url": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999&$skiptoken=page2",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users(id,displayName,userPrincipalName,userType,externalUserState,accountEnabled)",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-000000000b03",
+                "displayName": "Casey Three",
+                "userPrincipalName": "casey_example.test#EXT#@tenant.example.test",
+                "userType": "Guest",
+                "externalUserState": "Accepted",
+                "accountEnabled": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "roleDefinitions",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions?$select=id,displayName,templateId",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions?$select=id,displayName,templateId",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#roleManagement/directory/roleDefinitions(id,displayName,templateId)",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-000000000e01",
+                "displayName": "Directory Writer",
+                "templateId": "00000000-0000-4000-8000-000000000e01"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "roleAssignmentScheduleInstances",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#roleManagement/directory/roleAssignmentScheduleInstances(principal())",
+            "value": [
+              {
+                "id": "instance-0001",
+                "principalId": "00000000-0000-4000-8000-000000000b02",
+                "roleDefinitionId": "00000000-0000-4000-8000-000000000e01",
+                "directoryScopeId": "/",
+                "appScopeId": null,
+                "assignmentType": "Assigned",
+                "memberType": "Direct",
+                "principal": {
+                  "@odata.type": "#microsoft.graph.user",
+                  "id": "00000000-0000-4000-8000-000000000b02"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "roleEligibilityScheduleInstances",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances?$expand=principal",
+      "status": "unavailable",
+      "stop": {
+        "reason": "httpStatus",
+        "status": 403,
+        "code": "Authorization_RequestDenied"
+      },
+      "pages": []
+    },
+    {
+      "key": "group:00000000-0000-4000-8000-000000000c01",
+      "url": "https://graph.microsoft.com/v1.0/groups/00000000-0000-4000-8000-000000000c01?$select=id,displayName",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/groups/00000000-0000-4000-8000-000000000c01?$select=id,displayName",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#groups(id,displayName)/$entity",
+            "id": "00000000-0000-4000-8000-000000000c01",
+            "displayName": "Emergency access"
+          }
+        }
+      ]
+    },
+    {
+      "key": "groupTransitiveMembers:00000000-0000-4000-8000-000000000c01",
+      "url": "https://graph.microsoft.com/v1.0/groups/00000000-0000-4000-8000-000000000c01/transitiveMembers?$select=id",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/groups/00000000-0000-4000-8000-000000000c01/transitiveMembers?$select=id",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#directoryObjects(id)",
+            "value": [
+              {
+                "@odata.type": "#microsoft.graph.user",
+                "id": "00000000-0000-4000-8000-000000000b03"
+              },
+              {
+                "@odata.type": "#microsoft.graph.device",
+                "id": "00000000-0000-4000-8000-000000000d01"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "groupMembers:00000000-0000-4000-8000-000000000c01",
+      "url": "https://graph.microsoft.com/v1.0/groups/00000000-0000-4000-8000-000000000c01/members?$select=id",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/groups/00000000-0000-4000-8000-000000000c01/members?$select=id",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#directoryObjects(id)",
+            "value": [
+              {
+                "@odata.type": "#microsoft.graph.user",
+                "id": "00000000-0000-4000-8000-000000000b03"
+              },
+              {
+                "@odata.type": "#microsoft.graph.device",
+                "id": "00000000-0000-4000-8000-000000000d01"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

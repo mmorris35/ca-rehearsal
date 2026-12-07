@@ -10,7 +10,16 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[[bin]]
+name = "ca-rehearsal"
+path = "src/bin/ca-rehearsal/main.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# The command-line binary only (the library does no I/O):
+# ureq: a small blocking HTTP client; rustls through its "tls" feature, no other default feature.
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+# getrandom: the operating system's random bytes for the browser sign-in (PKCE verifier, state).
+getrandom = "0.2"
