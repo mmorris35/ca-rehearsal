@@ -1,0 +1,582 @@
+{
+  "schemaVersion": 1,
+  "header": {
+    "users": 3,
+    "enabledUsers": 2,
+    "disabledAccounts": 1,
+    "policies": 2,
+    "countedPolicies": 1,
+    "reportOnlyPolicies": 1,
+    "disabledPolicies": 0,
+    "cases": 2,
+    "notEvaluatedCells": 0,
+    "pairsWithListedException": 0,
+    "activatedPairsWithListedException": 0,
+    "atRestRows": 6,
+    "activatedRows": 0
+  },
+  "notes": [],
+  "reads": {
+    "users": "complete",
+    "activeRoles": "complete",
+    "eligibleRoles": "complete"
+  },
+  "users": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "displayName": "Avery Example",
+      "userPrincipalName": "avery@example.test",
+      "userType": "Member",
+      "externalUserState": null,
+      "accountEnabled": true,
+      "guestKind": {
+        "kind": "member"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "displayName": "Blake Visitor",
+      "userPrincipalName": "blake_visitor#EXT#@example.test",
+      "userType": "Guest",
+      "externalUserState": "Accepted",
+      "accountEnabled": true,
+      "guestKind": {
+        "kind": "guest",
+        "guestType": "b2bCollaborationGuest"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "displayName": "Casey Former",
+      "userPrincipalName": "casey@example.test",
+      "userType": "Member",
+      "externalUserState": null,
+      "accountEnabled": false,
+      "guestKind": {
+        "kind": "member"
+      }
+    }
+  ],
+  "policies": [
+    {
+      "id": "00000000-0000-4000-8000-000000000302",
+      "name": "Block legacy authentication",
+      "state": "reportOnly",
+      "counted": false,
+      "mapped": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000301",
+      "name": "Require MFA for everyone",
+      "state": "enabled",
+      "counted": true,
+      "mapped": true
+    }
+  ],
+  "namedLocations": [],
+  "cases": [
+    {
+      "id": "compliant/windows/browser/other/All",
+      "device": "compliant",
+      "platform": "windows",
+      "client": "browser",
+      "network": "other",
+      "application": "All"
+    },
+    {
+      "id": "unmanaged/windows/exchangeActiveSync/other/All",
+      "device": "unmanaged",
+      "platform": "windows",
+      "client": "exchangeActiveSync",
+      "network": "other",
+      "application": "All"
+    }
+  ],
+  "matrix": [
+    {
+      "userId": "00000000-0000-4000-8000-000000000101",
+      "cells": [
+        {
+          "policyId": "00000000-0000-4000-8000-000000000302",
+          "state": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "atRest": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "activated": {
+            "activated": "noEligibleRole"
+          }
+        },
+        {
+          "policyId": "00000000-0000-4000-8000-000000000301",
+          "state": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "atRest": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "activated": {
+            "activated": "noEligibleRole"
+          }
+        }
+      ]
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000102",
+      "cells": [
+        {
+          "policyId": "00000000-0000-4000-8000-000000000302",
+          "state": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "atRest": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "activated": {
+            "activated": "noEligibleRole"
+          }
+        },
+        {
+          "policyId": "00000000-0000-4000-8000-000000000301",
+          "state": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "atRest": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "activated": {
+            "activated": "noEligibleRole"
+          }
+        }
+      ]
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000103",
+      "cells": [
+        {
+          "policyId": "00000000-0000-4000-8000-000000000302",
+          "state": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "atRest": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "activated": {
+            "activated": "noEligibleRole"
+          }
+        },
+        {
+          "policyId": "00000000-0000-4000-8000-000000000301",
+          "state": {
+            "state": "excluded",
+            "via": {
+              "kind": "group",
+              "id": "00000000-0000-4000-8000-000000000201",
+              "name": "Emergency access accounts",
+              "nested": false
+            },
+            "listedException": true,
+            "includedVia": {
+              "kind": "allUsers"
+            }
+          },
+          "atRest": {
+            "state": "excluded",
+            "via": {
+              "kind": "group",
+              "id": "00000000-0000-4000-8000-000000000201",
+              "name": "Emergency access accounts",
+              "nested": false
+            },
+            "listedException": true,
+            "includedVia": {
+              "kind": "allUsers"
+            }
+          },
+          "activated": {
+            "activated": "noEligibleRole"
+          }
+        }
+      ]
+    }
+  ],
+  "outcomes": [
+    {
+      "userId": "00000000-0000-4000-8000-000000000101",
+      "caseId": "compliant/windows/browser/other/All",
+      "activated": false,
+      "outcome": "mfaOnly",
+      "canBeMet": "yes",
+      "listedException": false,
+      "trace": "4f2ad1fec4eefa97c124844391b74dc7806aaecab372585701c64e74fa66c8b3"
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000101",
+      "caseId": "unmanaged/windows/exchangeActiveSync/other/All",
+      "activated": false,
+      "outcome": "mfaOnly",
+      "canBeMet": {
+        "no": {
+          "policyId": "00000000-0000-4000-8000-000000000301",
+          "control": {
+            "kind": "mfa"
+          },
+          "reason": {
+            "kind": "legacyClient",
+            "clientAppType": "exchangeActiveSync"
+          }
+        }
+      },
+      "listedException": false,
+      "trace": "14fb2edd249e559e062fc82a083798ddd588e16da47b5db6cc7c5cabed427ec6"
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000102",
+      "caseId": "compliant/windows/browser/other/All",
+      "activated": false,
+      "outcome": "mfaOnly",
+      "canBeMet": "yes",
+      "listedException": false,
+      "trace": "4f2ad1fec4eefa97c124844391b74dc7806aaecab372585701c64e74fa66c8b3"
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000102",
+      "caseId": "unmanaged/windows/exchangeActiveSync/other/All",
+      "activated": false,
+      "outcome": "mfaOnly",
+      "canBeMet": {
+        "no": {
+          "policyId": "00000000-0000-4000-8000-000000000301",
+          "control": {
+            "kind": "mfa"
+          },
+          "reason": {
+            "kind": "legacyClient",
+            "clientAppType": "exchangeActiveSync"
+          }
+        }
+      },
+      "listedException": false,
+      "trace": "14fb2edd249e559e062fc82a083798ddd588e16da47b5db6cc7c5cabed427ec6"
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000103",
+      "caseId": "compliant/windows/browser/other/All",
+      "activated": false,
+      "outcome": "nothingRequired",
+      "canBeMet": "yes",
+      "listedException": true,
+      "trace": "0fdadadebc6be326fff381d524675dc4abf71854e0bff69dd68eae12a9dad187"
+    },
+    {
+      "userId": "00000000-0000-4000-8000-000000000103",
+      "caseId": "unmanaged/windows/exchangeActiveSync/other/All",
+      "activated": false,
+      "outcome": "nothingRequired",
+      "canBeMet": "yes",
+      "listedException": true,
+      "trace": "7d0a0645ea0ef56177ec1e9be5b5f7fc22a00b9eb32cf8c6f019d310b3de736a"
+    }
+  ],
+  "bins": {
+    "atRest": {
+      "rows": 4,
+      "blocked": 0,
+      "mfaPlusDevice": 0,
+      "mfaOnly": 2,
+      "deviceOnly": 0,
+      "nothingRequired": 0,
+      "notEvaluated": 0,
+      "cannotBeMet": 2
+    },
+    "activated": {
+      "rows": 0,
+      "blocked": 0,
+      "mfaPlusDevice": 0,
+      "mfaOnly": 0,
+      "deviceOnly": 0,
+      "nothingRequired": 0,
+      "notEvaluated": 0,
+      "cannotBeMet": 0
+    }
+  },
+  "traces": {
+    "4f2ad1fec4eefa97c124844391b74dc7806aaecab372585701c64e74fa66c8b3": {
+      "combination": "Conditional Access evaluates every applicable enabled policy together: every grant must be satisfied, and a block in any applicable policy blocks. Report-only policies are evaluated and never enforced.",
+      "policies": [
+        {
+          "id": "00000000-0000-4000-8000-000000000301",
+          "name": "Require MFA for everyone",
+          "state": "enabled",
+          "counted": true,
+          "scope": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "applies": {
+              "via": {
+                "kind": "allUsers"
+              },
+              "grant": {
+                "operator": "OR",
+                "controls": [
+                  {
+                    "kind": "mfa"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000302",
+          "name": "Block legacy authentication",
+          "state": "reportOnly",
+          "counted": false,
+          "scope": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "doesNotApply": {
+              "by": "condition",
+              "condition": "conditions.clientAppTypes",
+              "policyValue": [
+                "exchangeActiveSync",
+                "other"
+              ],
+              "caseValue": "browser"
+            }
+          }
+        }
+      ],
+      "outcome": "mfaOnly",
+      "canBeMet": "yes"
+    },
+    "0fdadadebc6be326fff381d524675dc4abf71854e0bff69dd68eae12a9dad187": {
+      "combination": "Conditional Access evaluates every applicable enabled policy together: every grant must be satisfied, and a block in any applicable policy blocks. Report-only policies are evaluated and never enforced.",
+      "policies": [
+        {
+          "id": "00000000-0000-4000-8000-000000000301",
+          "name": "Require MFA for everyone",
+          "state": "enabled",
+          "counted": true,
+          "scope": {
+            "state": "excluded",
+            "via": {
+              "kind": "group",
+              "id": "00000000-0000-4000-8000-000000000201",
+              "name": "Emergency access accounts",
+              "nested": false
+            },
+            "listedException": true,
+            "includedVia": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "doesNotApply": {
+              "by": "exclusion",
+              "kind": "group",
+              "id": "00000000-0000-4000-8000-000000000201"
+            }
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000302",
+          "name": "Block legacy authentication",
+          "state": "reportOnly",
+          "counted": false,
+          "scope": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "doesNotApply": {
+              "by": "condition",
+              "condition": "conditions.clientAppTypes",
+              "policyValue": [
+                "exchangeActiveSync",
+                "other"
+              ],
+              "caseValue": "browser"
+            }
+          }
+        }
+      ],
+      "outcome": "nothingRequired",
+      "canBeMet": "yes"
+    },
+    "14fb2edd249e559e062fc82a083798ddd588e16da47b5db6cc7c5cabed427ec6": {
+      "combination": "Conditional Access evaluates every applicable enabled policy together: every grant must be satisfied, and a block in any applicable policy blocks. Report-only policies are evaluated and never enforced.",
+      "policies": [
+        {
+          "id": "00000000-0000-4000-8000-000000000301",
+          "name": "Require MFA for everyone",
+          "state": "enabled",
+          "counted": true,
+          "scope": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "applies": {
+              "via": {
+                "kind": "allUsers"
+              },
+              "grant": {
+                "operator": "OR",
+                "controls": [
+                  {
+                    "kind": "mfa"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000302",
+          "name": "Block legacy authentication",
+          "state": "reportOnly",
+          "counted": false,
+          "scope": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "applies": {
+              "via": {
+                "kind": "allUsers"
+              },
+              "grant": {
+                "operator": "OR",
+                "controls": [
+                  {
+                    "kind": "block"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "outcome": "mfaOnly",
+      "canBeMet": {
+        "no": {
+          "policyId": "00000000-0000-4000-8000-000000000301",
+          "control": {
+            "kind": "mfa"
+          },
+          "reason": {
+            "kind": "legacyClient",
+            "clientAppType": "exchangeActiveSync"
+          }
+        }
+      },
+      "alternative": "noneAvailable"
+    },
+    "7d0a0645ea0ef56177ec1e9be5b5f7fc22a00b9eb32cf8c6f019d310b3de736a": {
+      "combination": "Conditional Access evaluates every applicable enabled policy together: every grant must be satisfied, and a block in any applicable policy blocks. Report-only policies are evaluated and never enforced.",
+      "policies": [
+        {
+          "id": "00000000-0000-4000-8000-000000000301",
+          "name": "Require MFA for everyone",
+          "state": "enabled",
+          "counted": true,
+          "scope": {
+            "state": "excluded",
+            "via": {
+              "kind": "group",
+              "id": "00000000-0000-4000-8000-000000000201",
+              "name": "Emergency access accounts",
+              "nested": false
+            },
+            "listedException": true,
+            "includedVia": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "doesNotApply": {
+              "by": "exclusion",
+              "kind": "group",
+              "id": "00000000-0000-4000-8000-000000000201"
+            }
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000302",
+          "name": "Block legacy authentication",
+          "state": "reportOnly",
+          "counted": false,
+          "scope": {
+            "state": "inScope",
+            "via": {
+              "kind": "allUsers"
+            }
+          },
+          "result": {
+            "applies": {
+              "via": {
+                "kind": "allUsers"
+              },
+              "grant": {
+                "operator": "OR",
+                "controls": [
+                  {
+                    "kind": "block"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "outcome": "nothingRequired",
+      "canBeMet": "yes"
+    }
+  }
+}

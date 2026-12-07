@@ -1,0 +1,110 @@
+{
+  "policies": [
+    {
+      "id": "00000000-0000-4000-8000-000000000302",
+      "displayName": "Block legacy authentication",
+      "state": "enabledForReportingButNotEnforced",
+      "conditions": {
+        "users": {
+          "includeUsers": [
+            "All"
+          ]
+        },
+        "applications": {
+          "includeApplications": [
+            "All"
+          ]
+        },
+        "clientAppTypes": [
+          "exchangeActiveSync",
+          "other"
+        ]
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "block"
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000301",
+      "displayName": "Require MFA for everyone",
+      "state": "enabled",
+      "conditions": {
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeGroups": [
+            "00000000-0000-4000-8000-000000000201"
+          ]
+        },
+        "applications": {
+          "includeApplications": [
+            "All"
+          ]
+        },
+        "clientAppTypes": [
+          "all"
+        ]
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "mfa"
+        ]
+      }
+    }
+  ],
+  "namedLocations": [],
+  "users": [
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "displayName": "Casey Former",
+      "userPrincipalName": "casey@example.test",
+      "userType": "Member",
+      "externalUserState": null,
+      "accountEnabled": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "displayName": "Avery Example",
+      "userPrincipalName": "avery@example.test",
+      "userType": "Member",
+      "externalUserState": null,
+      "accountEnabled": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "displayName": "Blake Visitor",
+      "userPrincipalName": "blake_visitor#EXT#@example.test",
+      "userType": "Guest",
+      "externalUserState": "Accepted",
+      "accountEnabled": true
+    }
+  ],
+  "groups": [
+    {
+      "id": "00000000-0000-4000-8000-000000000201",
+      "displayName": "Emergency access accounts",
+      "members": [
+        "00000000-0000-4000-8000-000000000103"
+      ],
+      "directMembers": [
+        "00000000-0000-4000-8000-000000000103"
+      ],
+      "read": "complete"
+    }
+  ],
+  "roles": [],
+  "roleAssignments": [],
+  "reads": {
+    "users": "complete",
+    "activeRoles": "complete",
+    "eligibleRoles": "complete"
+  },
+  "exceptions": [
+    "00000000-0000-4000-8000-000000000201"
+  ]
+}

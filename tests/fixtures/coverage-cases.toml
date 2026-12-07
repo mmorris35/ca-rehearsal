@@ -1,0 +1,14 @@
+# Two cases for the pinned coverage report.
+[[case]]
+device = "compliant"
+platform = "windows"
+client = "browser"
+network = "other"
+application = "All"
+
+[[case]]
+device = "unmanaged"
+platform = "windows"
+client = "exchangeActiveSync"
+network = "other"
+application = "All"

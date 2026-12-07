@@ -1,0 +1,47 @@
+# Sign-in cases for the coverage view (src/coverage.rs). Read by src/cases.rs with include_str!;
+# a caller may pass its own text in the same form instead.
+#
+# Each [[case]] table describes one or more cases. A key holds one value or a list of values; a
+# table with lists stands for every combination of its values. Keys:
+#   device       compliant | managedNotCompliant | unmanaged
+#   platform     windows | macOS | linux | iOS | android | unknown
+#   client       browser | mobileAppsAndDesktopClients | exchangeActiveSync | other
+#                (exchangeActiveSync and other are the two legacy authentication client kinds)
+#   network      compliantNetwork | trustedNamedLocation | other
+#   application  All (every application) or an application (client) id
+#   location     optional: a named location id the sign-in comes from
+#   browser      optional: microsoft | listedOther | unlisted (see BrowserFamily)
+#
+# This default file gives 39 cases.
+
+# Browser sign-ins on every platform and device state, from another network. 3 x 6 = 18 cases.
+[[case]]
+device = ["compliant", "managedNotCompliant", "unmanaged"]
+platform = ["windows", "macOS", "linux", "iOS", "android", "unknown"]
+client = "browser"
+network = "other"
+application = "All"
+
+# Mobile apps and desktop clients. 3 x 5 = 15 cases.
+[[case]]
+device = ["compliant", "managedNotCompliant", "unmanaged"]
+platform = ["windows", "macOS", "linux", "iOS", "android"]
+client = "mobileAppsAndDesktopClients"
+network = "other"
+application = "All"
+
+# Legacy authentication clients. 2 cases.
+[[case]]
+device = "unmanaged"
+platform = "windows"
+client = ["exchangeActiveSync", "other"]
+network = "other"
+application = "All"
+
+# The two other network kinds. 2 x 2 = 4 cases.
+[[case]]
+device = ["compliant", "unmanaged"]
+platform = "windows"
+client = "browser"
+network = ["trustedNamedLocation", "compliantNetwork"]
+application = "All"
