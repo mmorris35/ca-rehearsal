@@ -1,6 +1,6 @@
 [package]
 name = "ca_rehearsal"
-version = "0.2.0-alpha.2"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Read-only Microsoft Entra Conditional Access rehearsal and coverage analysis"
