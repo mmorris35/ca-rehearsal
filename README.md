@@ -17,7 +17,13 @@ The matcher reads Graph `conditionalAccessPolicy` JSON and answers two questions
 
 - per policy, does it require MFA on every sign-in (`requires_mfa_on_every_sign_in`);
 - per sign-in case, which policies apply and what they require together (`evaluate`): blocked, MFA
-  and a device control, MFA only, a device control only, nothing, or not evaluated.
+  and a device control, MFA only, a device control only, nothing, or not evaluated. Alongside the
+  requirement, `can_be_met` says whether the case can meet it: yes, no (naming the policy, the
+  control and why), or unknown (naming the case input that is missing).
+
+`evaluate` takes an `EvaluateOptions`, which holds caller-supplied data such as application suite
+membership. The library holds no suite contents. The case may carry the device's `joinType`, and the
+account may carry its `homeTenantId`.
 
 A condition it does not evaluate is reported by its member path and never counted as covered. The
 evaluated members are listed in `data/evaluated_conditions.json`; test vectors are in `vectors/`.

@@ -311,3 +311,196 @@ All calls went through Context7. The two library ids used are `/microsoftgraph/m
 4. Should application suites be resolved from a caller-supplied list?
 5. Should the coverage map treat policies whose only undecided input is sign-in or user risk as a
    separate "risk-dependent" bucket instead of NotEvaluated?
+
+# P2.1: five additions to the matcher
+
+## What was added
+
+1. **Can the case meet the requirement?** `Evaluation.can_be_met: Option<CanBeMet>`. `CanBeMet` is
+   `Yes`, `No { policy_id, control, reason }` or `Unknown { path }`, and `Unmet` is the typed reason
+   (`legacyClient`, `deviceNotCompliant`, `notHybridJoined`, `unsupportedPlatform`). It is `None`
+   when the outcome is Blocked or NotEvaluated. The outcome is chosen exactly as before (decision 11
+   above), so an impossible requirement is still reported as the requirement, never as Blocked.
+2. **Join type.** `SignInCase.join_type` (JSON `joinType`) holds a device `trustType` value. It
+   decides `domainJoinedDevice`, fills `trustType` for device filter rules, and makes
+   `extensionAttributeN` usable on a hybrid joined device.
+3. **Home tenant.** `Account.home_tenant_id` (JSON `homeTenantId`) decides guest selectors whose
+   `externalTenants` are enumerated, for both include and exclude.
+4. **Application suites.** `EvaluateOptions.suites` (`ApplicationSuites`, suite value to
+   application ids) is supplied by the caller. A suite with no entry stays NotEvaluated, as before.
+5. **Risk paths.** Every NotEvaluated reason already carried a member path. P2.1 adds
+   `Outcome::condition_path()` and `PolicyResult::condition_path()`, the unit test
+   `two_risk_conditions_give_two_paths`, the vector `risk-two-conditions-two-paths`, and a check in
+   the vector runner. The check: every NotEvaluated outcome names a policy whose trace carries the
+   same path (or applies, when the path is a grant member).
+
+### API change: breaking
+
+- `evaluate` and `applicability` gain one parameter, `&EvaluateOptions`. `EvaluateOptions` is
+  `#[non_exhaustive]` with `new()` and `with_suites()`, so later inputs can be added without
+  breaking callers again.
+- `SignInCase`, `Account` and `Evaluation` gain public fields, which breaks callers that build
+  them with struct literals.
+- New public items: `CanBeMet`, `Unmet`, `EvaluateOptions`, `ApplicationSuites`, `HYBRID_JOINED`.
+
+The JSON shapes are backward compatible: every new input field is optional, and the existing
+vectors parse and give the same outcomes. Under semver for 0.x this calls for 0.2.0. The version in
+`Cargo.toml` was not changed (see open questions).
+
+### Vector format (backward compatible)
+
+- `case.joinType`, `account.homeTenantId`: optional.
+- `suites`: optional, top level, `{ "<suite value>": ["<app id>", ...] }`, passed in the options.
+- `expected.canBeMet`: optional. Absent means "not asserted" (every P2 vector); `null` asserts
+  `None`; otherwise `"yes"`, `{"no": {"policyId", "control", "reason"}}` or
+  `{"unknown": {"path"}}`.
+
+## Context7 calls (P2.1)
+
+Same two libraries as P2 (*graph* = `/microsoftgraph/microsoft-graph-docs-contrib`, *entra* =
+`/microsoftdocs/entra-docs`). Both ids were taken from the P2 list above, so no resolve call was
+made.
+
+| # | Tool | Library | Query |
+|---|------|---------|-------|
+| 35 | query-docs | entra | Require Microsoft Entra hybrid joined device grant control domainJoinedDevice trustType ServerAD |
+| 36 | query-docs | entra | filter for devices trustType values AzureAD ServerAD Workplace meaning joined hybrid registered |
+| 37 | query-docs | graph | conditionalAccessEnumeratedExternalTenants members tenant ids home tenant of guest or external user |
+| 38 | query-docs | entra | legacy authentication Exchange ActiveSync other clients cannot do multifactor authentication blocked when MFA required |
+| 39 | query-docs | entra | Conditional Access supported browsers device state compliant device policy browser support |
+| 40 | query-docs | entra | Require multifactor authentication grant user not registered for MFA prompted to register combined registration |
+| 41 | query-docs | graph | conditionalAccessApplications includeApplications Office365 MicrosoftAdminPortals app suite values |
+| 42 | query-docs | entra | Require device to be marked as compliant grant control device not compliant or not enrolled user blocked enroll Intune |
+| 43 | query-docs | entra | Conditional Access guest or external users specify external Microsoft Entra organizations tenant ID home tenant of the user |
+
+## What the docs say (P2.1)
+
+- **Join type** (calls 35, 36). The hybrid joined device control requires a Microsoft Entra hybrid
+  joined device. `trustType` is `AzureAD` for Entra joined, `ServerAD` for hybrid joined and
+  `Workplace` for Entra registered devices (the device filter attribute table, the dynamic group
+  note, and the device export note all agree). The control "only supports domain-joined Windows
+  down-level and Windows current devices" and doesn't count a private browser window.
+- **Legacy clients** (call 38). Legacy authentication clients (`exchangeActiveSync` and `other`)
+  "don't support MFA and don't pass device state information, so they're blocked by grant controls,
+  like requiring MFA or compliant devices". The EAS paragraph says users are blocked when MFA,
+  terms of use or custom controls are required. Modern authentication clients are `browser` and
+  `mobileAppsAndDesktopClients`.
+- **Browsers** (call 39). Any browser works for the policy, but to satisfy a device policy only
+  listed operating system and browser pairs work, some only with a setting enabled, and the device
+  check fails in private mode or with cookies disabled.
+- **Compliant device** (calls 39, 42). The control supports Windows 10+, iOS, Android, macOS and
+  Linux Ubuntu devices that are registered and enrolled. Devices must be registered before they can
+  be marked compliant. A policy that requires a compliant device blocks users who haven't enrolled
+  their devices.
+- **MFA** (call 40). When Conditional Access requires MFA, a user without MFA methods is asked to
+  register them when using the resource.
+- **External tenants** (calls 37, 43). `externalTenants` holds "the tenant IDs of the selected types
+  of external users": `membershipKind` `all`, `enumerated` (with `members`, a list of tenant ids) or
+  `unknownFutureValue`. A sign-in records the guest's tenant as `externalTenantId`. Local guest
+  users belong to the home tenant.
+- **Suites** (call 41). `includeApplications`/`excludeApplications` take app ids, `All`, or the two
+  documented suite values, whose contents are on separate pages.
+
+## Decisions (P2.1)
+
+24. **can_be_met is about the reported set.** The set the outcome names (decision 11) is checked
+    control by control, in the order MFA, compliant device, hybrid joined device. Any control a doc
+    says can't be met gives `No`, naming the policy (first by id) that needs the control within the
+    set and the control as the policy writes it (`mfa`, the authentication strength, or the device
+    control). Otherwise any undecided control gives `Unknown`. Otherwise the answer is `Yes`.
+    NothingRequired is `Yes` (nothing to meet).
+25. **Per control:**
+    - legacy client: `No` (`legacyClient`) for every control;
+    - client app type outside the four documented values: `Unknown` (`case.clientAppType`);
+    - MFA on a modern client: `Yes`. One exception: when a policy asks for MFA through an
+      authentication strength other than the built-in Multifactor one, the answer is `Unknown`
+      (`account.authenticationMethods`), because such a strength may allow only methods the
+      account hasn't registered;
+    - compliant device: `No` (`deviceNotCompliant`) unless the case device is compliant;
+      `windowsPhone` gives `No` (`unsupportedPlatform`); `linux` (the docs name Ubuntu only) or an
+      unlisted platform gives `Unknown` (`case.platform`);
+    - hybrid joined device: no join type gives `Unknown` (`case.joinType`); `AzureAD` or
+      `Workplace` gives `No` (`notHybridJoined`); a non-Windows platform gives `No`
+      (`unsupportedPlatform`);
+    - any device control through `browser` gives `Unknown` (`case.browser`): the case doesn't say
+      which browser, or whether the window is private. Through `mobileAppsAndDesktopClients` it
+      gives `Yes`.
+26. **Not modelled for Yes:** the Windows version (the docs say Windows 10+; a case device already
+    marked compliant is taken as supported), device-code flow (device controls aren't supported
+    there; a case is taken to be a sign-in on the device itself), and policies that restrict
+    security info registration.
+27. **Join type wins over device state** for `domainJoinedDevice`. The P2 rule "an unmanaged device
+    never meets it" applies only when the case has no join type. Join type values are compared
+    ignoring ASCII case. An unlisted value leaves the control undecided (NotEvaluated, as before).
+28. **Join type in device filters:** it is added as `trustType` when the case's attributes lack it.
+    If the attributes carry a different `trustType`, the case contradicts itself and the filter is
+    NotEvaluated (`conditions.devices.deviceFilter.rule`).
+29. **Home tenant:** compared exactly with `members`. Enumerated tenants without `members`, or a
+    `membershipKind` other than `all` or `enumerated`, stay NotEvaluated. The NotEvaluated path is
+    still the selector (`conditions.users.includeGuestsOrExternalUsers` or the exclude one), as in
+    P2, whether the missing input is the guest type or the home tenant.
+30. **Suites:** suite values are matched exactly against the map's keys. An excluded suite that
+    covers the application takes the policy out, even when another excluded suite is unknown. An
+    unknown included suite gives NotEvaluated unless the application is included some other way.
+    The case application `All` is unchanged (any exclusion means "not every application").
+31. **Path namespaces:** NotEvaluated reasons carry policy member paths (`conditions.*`,
+    `grantControls.*`, `sessionControls.*`, `state`, or a top-level member). `CanBeMet::Unknown`
+    carries input paths (`case.*`, `account.*`), so a report never mixes the two.
+
+## Prompt vs docs (P2.1)
+
+- **"The domain-joined device control means hybrid joined":** confirmed (`ServerAD`). The docs add
+  two limits the prompt didn't mention. The control supports Windows only, and through a browser it
+  depends on the browser and private mode. So a hybrid joined case gives `Yes` only from a
+  non-browser client on Windows.
+- **"Unknown, for example a client app type the docs don't cover":** the docs cover all four client
+  app types, and they say legacy clients *can't* meet MFA or device controls. Those cases are
+  therefore `No` (`legacyClient`), not `Unknown`. Only a value outside the four is `Unknown`.
+- **Legacy clients and device controls:** the docs say legacy clients don't pass device state. So
+  `compliantDevice` over `exchangeActiveSync` is `No` even on a compliant device. The outcome still
+  reports DeviceOnly, as the prompt asks (P2 open question 1).
+- **Device controls through a browser:** the prompt's "Yes only when the docs confirm" plus the
+  browser support list (call 39) means no device control through `browser` can be `Yes` with the
+  current case model. The vectors show it as `Unknown` (`case.browser`).
+- **Home tenant naming:** the docs' sign-in record calls the guest's tenant `externalTenantId`. The
+  prompt's `homeTenantId` was kept. For a local guest (`internalGuest`) the docs say the user
+  belongs to the home tenant, so the caller should pass the resource tenant's id.
+
+## Mutants and twins (P2.1)
+
+| Mutant | Killed by |
+|--------|-----------|
+| can_be_met always Yes | vectors `can-be-met-no-*`, `can-be-met-unknown-*`; unit `can_be_met_twins` |
+| can_be_met set for Blocked or NotEvaluated | vectors `can-be-met-none-when-blocked`, `can-be-met-none-when-not-evaluated`, `risk-two-conditions-two-paths` |
+| legacy client treated as able to do MFA | vectors `can-be-met-no-mfa-on-exchange-active-sync`, `can-be-met-no-mfa-on-other-client` |
+| unknown client app type treated as modern | vector `can-be-met-unknown-client-app-type` |
+| device control through a browser counted as Yes | vectors `can-be-met-unknown-compliant-device-on-browser`, `join-type-hybrid-on-browser-can-be-met-unknown` |
+| No names the wrong policy | unit `can_be_met_names_the_policy_that_needs_the_control` |
+| custom strength counted as plain MFA for Yes | unit `custom_strength_twins` |
+| unmet requirement turned into Blocked | vectors `can-be-met-no-*` (outcome still the requirement) |
+| join type ignored | vectors `join-type-hybrid-meets-joined-device` and its twin `join-type-absent-joined-device-not-evaluated` |
+| any join type treated as hybrid | vectors `join-type-entra-joined-does-not-meet-joined-device`, `join-type-registered-cannot-meet-joined-device`, `join-type-other-trust-type-filter-does-not-apply` |
+| hybrid joined control allowed off Windows | vector `join-type-hybrid-on-macos-cannot-meet-joined-device` |
+| join type not fed to device filters | vectors `join-type-decides-trust-type-filter` and twin `join-type-absent-trust-type-filter-not-evaluated`; unit `join_type_decides_a_trust_type_filter` |
+| enumerated tenants treated as all, or as none | vectors `home-tenant-in-enumerated-tenants-applies`, `home-tenant-not-in-enumerated-tenants-does-not-apply`, and the exclude trio |
+| missing home tenant guessed | vectors `home-tenant-missing-*` |
+| suite map ignored | vectors `suite-map-includes-application-applies`, `suite-map-excludes-application-does-not-apply` |
+| a suite missing from the map treated as "no match" | vectors `suite-map-without-entry-not-evaluated`, `suite-map-absent-*` |
+| suite treated as covering every application | vector `suite-map-application-not-in-suite-does-not-apply` |
+| risk conditions share one path | vector `risk-two-conditions-two-paths`; unit `two_risk_conditions_give_two_paths` |
+
+## Open questions (P2.1)
+
+1. Should the outcome selection use the MFA verdict too? Today it assumes MFA is always possible.
+   For an EAS case with "mfa OR compliantDevice" on a non-compliant device, it reports MfaOnly
+   (can't be met) rather than DeviceOnly (also can't be met).
+2. Should the case carry the browser (and private mode), so device controls through a browser can
+   reach `Yes`?
+3. Should the case carry the authentication flow (device code), which the docs say device controls
+   don't support?
+4. Should the account carry its registered methods, so custom authentication strengths can be
+   decided, and so registration restrictions can be modelled?
+5. Version: the API change is breaking. Bump to 0.2.0 when tagging?
+6. Two Context7 query strings (calls 41 and 42) name a Microsoft app suite value and Microsoft's
+   device management service. They are kept verbatim in the `// doc:` comments for traceability.
+   The name gate passes, but should those comments use a paraphrased query instead?
