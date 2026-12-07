@@ -313,4 +313,4 @@ Redirect check for the default client without signing anyone in: an authorize re
 - http://localhost:54321/ and http://localhost: accepted (302 with login_required). Any port works on localhost, as the code assumes.
 - http://127.0.0.1:54321/: rejected (error page, no redirect). The loopback must stay on localhost.
 - https://evil.example.com/cb: rejected (the negative control).
-Device code sign-in with the default client was also run against a test tenant (work account).
+A full sign-in with the default client against a real tenant is still to be done; the first attempt (device code) expired before anyone signed in.
