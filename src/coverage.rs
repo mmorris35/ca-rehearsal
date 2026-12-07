@@ -208,6 +208,11 @@ pub struct TenantSnapshot {
     /// Role assignments that reach users through a group (see [`GroupRoleAssignment`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_role_assignments: Vec<GroupRoleAssignment>,
+    /// Eligibility rows whose principal is not a user of the users read: not counted as a user's
+    /// role, and counted here so the report can say so. The caller lists them as
+    /// `group_role_assignments` too (only users and groups can be eligible).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub eligible_rows_not_users: usize,
     pub reads: Reads,
     /// Object ids the operator marks as intended exceptions.
     #[serde(default)]
@@ -1333,6 +1338,14 @@ fn notes(dir: &Directory) -> Vec<String> {
                 g.non_user_members_dropped
             ));
         }
+    }
+    if dir.snapshot.eligible_rows_not_users > 0 {
+        out.push(format!(
+            "eligible roles: {} eligibility rows name a principal that is not a user in the users \
+             read: not counted as a user's role; activated rows that may depend on them are not \
+             evaluated",
+            dir.snapshot.eligible_rows_not_users
+        ));
     }
     if !dir.group_roles.is_empty() {
         out.push(ROLES_THROUGH_GROUPS.to_string());
