@@ -1,0 +1,85 @@
+{
+  "name": "home-tenant-not-in-enumerated-tenants-does-not-apply",
+  "policies": [
+    {
+      "id": "00000000-0000-0000-0000-000000000115",
+      "templateId": null,
+      "displayName": "Policy 115",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabled",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": null,
+        "locations": null,
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": {
+            "guestOrExternalUserTypes": "b2bCollaborationGuest",
+            "externalTenants": {
+              "@odata.type": "#microsoft.graph.conditionalAccessEnumeratedExternalTenants",
+              "membershipKind": "enumerated",
+              "members": [
+                "00000000-0000-0000-0000-000000000001"
+              ]
+            }
+          },
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "mfa"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    }
+  ],
+  "case": {
+    "application": "00000000-0000-0000-0000-000000000080",
+    "clientAppType": "browser",
+    "platform": "windows",
+    "deviceState": "unmanaged",
+    "location": null
+  },
+  "account": {
+    "id": "00000000-0000-0000-0000-000000000050",
+    "guest": true,
+    "groups": [],
+    "roles": [],
+    "guestType": "b2bCollaborationGuest",
+    "homeTenantId": "00000000-0000-0000-0000-000000000002"
+  },
+  "expected": {
+    "outcome": "nothingRequired",
+    "canBeMet": "yes"
+  }
+}

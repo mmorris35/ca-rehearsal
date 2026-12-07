@@ -2,10 +2,11 @@
 //! with the names of the vectors that disagree.
 
 use ca_rehearsal::{
-    evaluate, gate, requires_mfa_on_every_sign_in, Account, AuthenticationStrengthPolicy,
-    MfaAnswer, Outcome, Policy, PolicyResult, SignInCase, StrengthCatalog,
+    evaluate, gate, requires_mfa_on_every_sign_in, Account, ApplicationSuites,
+    AuthenticationStrengthPolicy, CanBeMet, EvaluateOptions, MfaAnswer, Outcome, Policy,
+    PolicyResult, SignInCase, StrengthCatalog,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,6 +30,14 @@ struct SignInExpected {
     policies: BTreeMap<String, PolicyResult>,
     #[serde(default)]
     report_only: BTreeMap<String, PolicyResult>,
+    /// Absent: not asserted. `null`: asserted None (Blocked or NotEvaluated).
+    #[serde(default, deserialize_with = "present")]
+    can_be_met: Option<Option<CanBeMet>>,
+}
+
+/// Marks a field that is present (even as `null`), so absence can mean "not asserted".
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -40,6 +49,9 @@ struct SignInVector {
     account: Account,
     #[serde(default)]
     strengths: Vec<AuthenticationStrengthPolicy>,
+    /// Application suite membership passed in the evaluate options; absent means no map.
+    #[serde(default)]
+    suites: ApplicationSuites,
     expected: SignInExpected,
 }
 
@@ -126,7 +138,8 @@ fn signin_vectors() {
             .map(|p| parse_policy(p, &v.name))
             .collect();
         let catalog = StrengthCatalog::from(v.strengths);
-        let got = evaluate(&policies, &v.case, &v.account, &catalog);
+        let options = EvaluateOptions::new().with_suites(v.suites);
+        let got = evaluate(&policies, &v.case, &v.account, &catalog, &options);
         if got.outcome != v.expected.outcome {
             failures.push(format!(
                 "{}: outcome expected {:?}, got {:?}",
@@ -141,6 +154,34 @@ fn signin_vectors() {
                     v.name,
                     other.map(|t| &t.result)
                 )),
+            }
+        }
+        if let Some(want) = &v.expected.can_be_met {
+            if &got.can_be_met != want {
+                failures.push(format!(
+                    "{}: canBeMet expected {want:?}, got {:?}",
+                    v.name, got.can_be_met
+                ));
+            }
+        }
+        // A NotEvaluated outcome names a policy whose trace carries the same path, so a report
+        // can group by it.
+        if let Outcome::NotEvaluated {
+            policy_id,
+            condition,
+        } = &got.outcome
+        {
+            let consistent = condition
+                .split('.')
+                .all(|p| !p.is_empty() && !p.contains(' '))
+                && got.policies.iter().any(|t| {
+                    &t.id == policy_id && t.result.condition_path().is_none_or(|c| c == condition)
+                });
+            if !consistent {
+                failures.push(format!(
+                    "{}: NotEvaluated path {condition} for policy {policy_id} is not consistent with the trace",
+                    v.name
+                ));
             }
         }
         for (id, want) in &v.expected.report_only {

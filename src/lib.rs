@@ -10,7 +10,7 @@
 //! - [`requires_mfa_on_every_sign_in`] answers, per policy, whether it requires MFA on every
 //!   sign-in (Question 1);
 //! - [`evaluate`] answers, per sign-in case, which policies apply and what they require together
-//!   (Question 2).
+//!   (Question 2), and whether the case can meet that requirement.
 //!
 //! Anything the matcher does not evaluate is reported as NotEvaluated, naming the member, and is
 //! never counted as covered.
@@ -25,8 +25,9 @@ pub mod strength;
 pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
 pub use signin::{
-    evaluate, Account, Control, DeviceState, Evaluation, ExclusionKind, GrantDemand, NotApplying,
-    Outcome, PolicyResult, PolicyTrace, SignInCase, Via,
+    evaluate, Account, ApplicationSuites, CanBeMet, Control, DeviceState, EvaluateOptions,
+    Evaluation, ExclusionKind, GrantDemand, NotApplying, Outcome, PolicyResult, PolicyTrace,
+    SignInCase, Unmet, Via,
 };
 pub use strength::{AuthenticationStrengthPolicy, StrengthCatalog};
 
