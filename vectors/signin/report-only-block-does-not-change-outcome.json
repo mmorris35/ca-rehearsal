@@ -1,0 +1,165 @@
+{
+  "name": "report-only-block-does-not-change-outcome",
+  "policies": [
+    {
+      "id": "00000000-0000-0000-0000-000000000022",
+      "templateId": null,
+      "displayName": "Policy 22",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabledForReportingButNotEnforced",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": null,
+        "locations": null,
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": null,
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "block"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000011",
+      "templateId": null,
+      "displayName": "Policy 11",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabled",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": null,
+        "locations": null,
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": null,
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "mfa"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    }
+  ],
+  "case": {
+    "application": "00000000-0000-0000-0000-000000000080",
+    "clientAppType": "browser",
+    "platform": "windows",
+    "deviceState": "unmanaged",
+    "location": null
+  },
+  "account": {
+    "id": "00000000-0000-0000-0000-000000000050",
+    "guest": false,
+    "groups": [
+      "00000000-0000-0000-0000-000000000060"
+    ],
+    "roles": []
+  },
+  "expected": {
+    "outcome": "mfaOnly",
+    "policies": {
+      "00000000-0000-0000-0000-000000000011": {
+        "applies": {
+          "via": {
+            "kind": "allUsers"
+          },
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "reportOnly": {
+      "00000000-0000-0000-0000-000000000022": {
+        "applies": {
+          "via": {
+            "kind": "allUsers"
+          },
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "block"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

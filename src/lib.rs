@@ -15,13 +15,19 @@
 //! Anything the matcher does not evaluate is reported as NotEvaluated, naming the member, and is
 //! never counted as covered.
 
+pub mod device_filter;
 pub mod gate;
 pub mod mfa;
 pub mod policy;
+pub mod signin;
 pub mod strength;
 
 pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
+pub use signin::{
+    evaluate, Account, Control, DeviceState, Evaluation, ExclusionKind, GrantDemand, NotApplying,
+    Outcome, PolicyResult, PolicyTrace, SignInCase, Via,
+};
 pub use strength::{AuthenticationStrengthPolicy, StrengthCatalog};
 
 /// The report schema version this library writes.

@@ -1,0 +1,88 @@
+{
+  "name": "excluded-by-group",
+  "policies": [
+    {
+      "id": "00000000-0000-0000-0000-000000000016",
+      "templateId": null,
+      "displayName": "Policy 16",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabled",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": null,
+        "locations": null,
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [
+            "00000000-0000-0000-0000-000000000060"
+          ],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": null,
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "mfa"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    }
+  ],
+  "case": {
+    "application": "00000000-0000-0000-0000-000000000080",
+    "clientAppType": "browser",
+    "platform": "windows",
+    "deviceState": "unmanaged",
+    "location": null
+  },
+  "account": {
+    "id": "00000000-0000-0000-0000-000000000050",
+    "guest": false,
+    "groups": [
+      "00000000-0000-0000-0000-000000000060"
+    ],
+    "roles": []
+  },
+  "expected": {
+    "outcome": "nothingRequired",
+    "policies": {
+      "00000000-0000-0000-0000-000000000016": {
+        "doesNotApply": {
+          "by": "exclusion",
+          "kind": "group",
+          "id": "00000000-0000-0000-0000-000000000060"
+        }
+      }
+    }
+  }
+}
