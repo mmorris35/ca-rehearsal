@@ -1,0 +1,102 @@
+{
+  "name": "browser-unlisted-compliant-or-mfa-alternative-mfa",
+  "policies": [
+    {
+      "id": "00000000-0000-0000-0000-000000000311",
+      "templateId": null,
+      "displayName": "Policy 311",
+      "createdDateTime": "2026-01-01T00:00:00Z",
+      "modifiedDateTime": "2026-01-02T00:00:00Z",
+      "state": "enabled",
+      "conditions": {
+        "userRiskLevels": [],
+        "signInRiskLevels": [],
+        "clientAppTypes": [
+          "all"
+        ],
+        "servicePrincipalRiskLevels": [],
+        "insiderRiskLevels": null,
+        "authenticationFlows": null,
+        "platforms": null,
+        "locations": null,
+        "devices": null,
+        "clientApplications": null,
+        "applications": {
+          "includeApplications": [
+            "All"
+          ],
+          "excludeApplications": [],
+          "includeUserActions": [],
+          "includeAuthenticationContextClassReferences": [],
+          "applicationFilter": null
+        },
+        "users": {
+          "includeUsers": [
+            "All"
+          ],
+          "excludeUsers": [
+            "00000000-0000-0000-0000-000000000051"
+          ],
+          "includeGroups": [],
+          "excludeGroups": [],
+          "includeRoles": [],
+          "excludeRoles": [],
+          "includeGuestsOrExternalUsers": null,
+          "excludeGuestsOrExternalUsers": null
+        }
+      },
+      "grantControls": {
+        "operator": "OR",
+        "builtInControls": [
+          "compliantDevice",
+          "mfa"
+        ],
+        "customAuthenticationFactors": [],
+        "termsOfUse": []
+      },
+      "sessionControls": null
+    }
+  ],
+  "case": {
+    "application": "00000000-0000-0000-0000-000000000080",
+    "clientAppType": "browser",
+    "platform": "windows",
+    "deviceState": "compliant",
+    "location": null,
+    "browser": "unlisted"
+  },
+  "account": {
+    "id": "00000000-0000-0000-0000-000000000050",
+    "guest": false,
+    "groups": [
+      "00000000-0000-0000-0000-000000000060"
+    ],
+    "roles": []
+  },
+  "expected": {
+    "outcome": "deviceOnly",
+    "canBeMet": {
+      "no": {
+        "policyId": "00000000-0000-0000-0000-000000000311",
+        "control": {
+          "kind": "device",
+          "name": "compliantDevice"
+        },
+        "reason": {
+          "kind": "unsupportedBrowser",
+          "browser": "unlisted"
+        }
+      }
+    },
+    "alternative": {
+      "available": {
+        "requirement": "mfaOnly",
+        "controls": [
+          {
+            "kind": "mfa"
+          }
+        ]
+      }
+    }
+  }
+}

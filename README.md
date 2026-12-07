@@ -2,7 +2,7 @@
 
 Read-only Microsoft Entra Conditional Access rehearsal: groups report-only would-block sign-ins by cause and fix, and maps policy coverage per account.
 
-Status: early. The library skeleton and the CI gates are in place; the views are being built.
+Status: early. The matcher and the coverage view (v0.2) are in place; the rehearsal view is next.
 
 ## What it will do
 
@@ -25,9 +25,27 @@ The matcher reads Graph `conditionalAccessPolicy` JSON and answers two questions
 membership. The library holds no suite contents. The case may carry the device's `joinType`, and the
 account may carry its `homeTenantId`.
 
+When `can_be_met` is no, `alternative` says whether another requirement the policies accept can be
+met by the case (naming it), is undecided, or that no other accepted control is available. The case
+may carry a `browser` family (`microsoft`, `listedOther`, `unlisted`), which decides device controls
+through a browser as the supported-browsers table allows; without it they stay unknown. A case with
+`locationKindOnly` gives a network kind but no named location id, so a policy that names a specific
+named location stays not evaluated for it.
+
 A condition it does not evaluate is reported by its member path and never counted as covered. The
 evaluated members are listed in `data/evaluated_conditions.json`; test vectors are in `vectors/`.
 Sources and decisions: [docs/p2-notes.md](docs/p2-notes.md).
+
+## v0.2: coverage
+
+v0.2 maps every user against every Conditional Access policy. For each user and each policy it says whether the user is in scope and through which path (directly, through a group, or through a role), or excluded and through which path. A role the user can only activate counts only while it is active, and the report shows that separately. For every user and every sign-in case it shows the combined outcome and the policies that produce it. Conditional Access applies all matching policies together, and the trace says so. For every pair, the trace lists every policy: the ones that applied, and for the ones that did not, why not. Cells that could not be read are marked "not evaluated", never guessed. Disabled accounts are listed but not counted. Workload identities (service principals) are out of scope for v0.2. v0.2 has no "ready to enforce" answer: that needs sign-in data and comes in a later release. The output folder holds every user's sign-in name and group memberships: treat it as sensitive directory data.
+
+The caller builds a `TenantSnapshot` (policies, named locations, users, the memberships of every
+group a policy names, active and eligible role assignments, whether each read is complete, partial
+or unavailable, and the operator's exception list) and calls `coverage`. The sign-in cases come from
+`data/cases.toml`; the default file gives 39 cases. `report` builds the matrix CSV, the outcomes CSV,
+the traces JSON, the report JSON and a self-contained HTML report as strings; the library writes no
+files. Sources and decisions: [docs/p4-notes.md](docs/p4-notes.md).
 
 ## Neutral-name gate
 

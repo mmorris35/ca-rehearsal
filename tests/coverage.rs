@@ -1,0 +1,707 @@
+//! The coverage view: twins for every cell state, the outcome map, the bins, the trace keys and
+//! the report builders, plus a replay test against a pinned report. Synthetic tenants only.
+
+use ca_rehearsal::coverage::{
+    canonical_json, coverage, Activation, CellState, CoverageReport, Missing, PairOutcome,
+    ScopePath, TenantSnapshot, TraceResult, COMBINATION, ELIGIBLE_NOT_READ,
+};
+use ca_rehearsal::report::{
+    describe, matrix_csv, outcomes_csv, report_html, report_json, traces_json,
+};
+use ca_rehearsal::{
+    parse_cases, Alternative, CanBeMet, CaseSpec, EvaluateOptions, NotApplying, StrengthCatalog,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+
+const U1: &str = "00000000-0000-4000-8000-000000000501";
+const U2: &str = "00000000-0000-4000-8000-000000000502";
+const U3: &str = "00000000-0000-4000-8000-000000000503";
+const G1: &str = "00000000-0000-4000-8000-000000000601";
+const R1: &str = "00000000-0000-4000-8000-000000000701";
+const P1: &str = "00000000-0000-4000-8000-000000000801";
+const P2: &str = "00000000-0000-4000-8000-000000000802";
+const L1: &str = "00000000-0000-4000-8000-000000000901";
+
+const BROWSER_CASE: &str = "[[case]]\ndevice = \"unmanaged\"\nplatform = \"windows\"\n\
+client = \"browser\"\nnetwork = \"other\"\napplication = \"All\"\n";
+
+fn cases(text: &str) -> Vec<CaseSpec> {
+    parse_cases(text).unwrap()
+}
+
+fn policy(id: &str, name: &str, users: Value, grant: &[&str]) -> Value {
+    json!({
+        "id": id,
+        "displayName": name,
+        "state": "enabled",
+        "conditions": {
+            "users": users,
+            "applications": {"includeApplications": ["All"]},
+            "clientAppTypes": ["all"]
+        },
+        "grantControls": {"operator": "OR", "builtInControls": grant}
+    })
+}
+
+fn user(id: &str, name: &str) -> Value {
+    json!({
+        "id": id,
+        "displayName": name,
+        "userPrincipalName": format!("{}@example.test", name.to_lowercase().replace(' ', ".")),
+        "userType": "Member",
+        "externalUserState": null,
+        "accountEnabled": true
+    })
+}
+
+fn group(id: &str, name: &str, members: &[&str], direct: &[&str], read: &str) -> Value {
+    json!({"id": id, "displayName": name, "members": members, "directMembers": direct, "read": read})
+}
+
+fn snapshot(policies: Vec<Value>, users: Vec<Value>, extra: Value) -> TenantSnapshot {
+    let mut s = json!({
+        "policies": policies,
+        "users": users,
+        "reads": {"users": "complete", "activeRoles": "complete", "eligibleRoles": "complete"}
+    });
+    if let (Some(map), Value::Object(e)) = (s.as_object_mut(), extra) {
+        for (k, v) in e {
+            map.insert(k, v);
+        }
+    }
+    serde_json::from_value(s).unwrap()
+}
+
+fn run(s: &TenantSnapshot, c: &[CaseSpec]) -> CoverageReport {
+    coverage(s, c, &StrengthCatalog::new(), &EvaluateOptions::new())
+}
+
+fn cell<'a>(r: &'a CoverageReport, user: &str, policy: &str) -> &'a ca_rehearsal::coverage::Cell {
+    r.matrix
+        .iter()
+        .find(|m| m.user_id == user)
+        .and_then(|m| m.cells.iter().find(|c| c.policy_id == policy))
+        .unwrap()
+}
+
+fn rows<'a>(r: &'a CoverageReport, user: &str) -> Vec<&'a ca_rehearsal::coverage::OutcomeRow> {
+    r.outcomes.iter().filter(|o| o.user_id == user).collect()
+}
+
+#[test]
+fn direct_user_include_twin() {
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "Direct",
+            json!({"includeUsers": [U1]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One"), user(U2, "Blake Two")],
+        json!({}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert_eq!(
+        cell(&r, U1, P1).state,
+        CellState::InScope {
+            via: ScopePath::User
+        }
+    );
+    assert_eq!(describe(&cell(&r, U1, P1).state), "in scope via user");
+    assert_eq!(cell(&r, U2, P1).state, CellState::NotInScope);
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::MfaOnly);
+    assert_eq!(rows(&r, U2)[0].outcome, PairOutcome::NothingRequired);
+}
+
+#[test]
+fn nested_group_include_twin() {
+    // U2 is in G1 through a group inside a group inside G1 (two levels); U1 is a direct member.
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "Group",
+            json!({"includeGroups": [G1]}),
+            &["mfa"],
+        )],
+        vec![
+            user(U1, "Avery One"),
+            user(U2, "Blake Two"),
+            user(U3, "Casey Three"),
+        ],
+        json!({"groups": [group(G1, "Readers", &[U1, U2], &[U1], "complete")]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert_eq!(
+        describe(&cell(&r, U1, P1).state),
+        "in scope via group Readers (direct)"
+    );
+    assert_eq!(
+        describe(&cell(&r, U2, P1).state),
+        "in scope via group Readers (nested)"
+    );
+    assert_eq!(cell(&r, U3, P1).state, CellState::NotInScope);
+    assert_eq!(rows(&r, U2)[0].outcome, PairOutcome::MfaOnly);
+}
+
+#[test]
+fn exclude_wins_over_include_and_keeps_the_include_path() {
+    let users = json!({"includeUsers": [U1], "excludeGroups": [G1]});
+    let s = snapshot(
+        vec![policy(P1, "Both", users, &["mfa"])],
+        vec![user(U1, "Avery One")],
+        json!({"groups": [group(G1, "Out", &[U1], &[U1], "complete")]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    match &cell(&r, U1, P1).state {
+        CellState::Excluded {
+            via: ScopePath::Group { id, .. },
+            listed_exception: false,
+            included_via: Some(ScopePath::User),
+        } => assert_eq!(id, G1),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::NothingRequired);
+    // Twin: without the exclusion the same user is in scope.
+    let s = snapshot(
+        vec![policy(P1, "Both", json!({"includeUsers": [U1]}), &["mfa"])],
+        vec![user(U1, "Avery One")],
+        json!({}),
+    );
+    assert!(matches!(
+        cell(&run(&s, &cases(BROWSER_CASE)), U1, P1).state,
+        CellState::InScope { .. }
+    ));
+}
+
+#[test]
+fn listed_exception_twin() {
+    let users = json!({"includeUsers": ["All"], "excludeUsers": [U1]});
+    let listed = snapshot(
+        vec![policy(P1, "All", users.clone(), &["mfa"])],
+        vec![user(U1, "Avery One")],
+        json!({"exceptions": [U1]}),
+    );
+    let r = run(&listed, &cases(BROWSER_CASE));
+    assert_eq!(
+        describe(&cell(&r, U1, P1).state),
+        "excluded via user (listed exception)"
+    );
+    assert!(rows(&r, U1)[0].listed_exception);
+    assert_eq!(r.header.pairs_with_listed_exception, 1);
+    // Listed exceptions are counted in the bins like any other pair.
+    assert_eq!(r.bins.at_rest.nothing_required, 1);
+    let unlisted = snapshot(
+        vec![policy(P1, "All", users, &["mfa"])],
+        vec![user(U1, "Avery One")],
+        json!({}),
+    );
+    let r = run(&unlisted, &cases(BROWSER_CASE));
+    assert_eq!(describe(&cell(&r, U1, P1).state), "excluded via user");
+    assert!(!rows(&r, U1)[0].listed_exception);
+    assert_eq!(r.header.pairs_with_listed_exception, 0);
+}
+
+fn role_snapshot(kind: &str, eligible_read: &str) -> TenantSnapshot {
+    let mut s = snapshot(
+        vec![policy(
+            P1,
+            "Admins",
+            json!({"includeRoles": [R1]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One"), user(U2, "Blake Two")],
+        json!({
+            "roles": [{"templateId": R1, "displayName": "Directory Writer"}],
+            "roleAssignments": [{"principalId": U1, "roleTemplateId": R1, "kind": kind}]
+        }),
+    );
+    s.reads.eligible_roles = serde_json::from_value(json!(eligible_read)).unwrap();
+    s
+}
+
+#[test]
+fn eligible_only_role_twin() {
+    let r = run(&role_snapshot("eligible", "complete"), &cases(BROWSER_CASE));
+    let c = cell(&r, U1, P1);
+    assert_eq!(c.at_rest, CellState::NotInScope);
+    assert_eq!(
+        describe(&c.state),
+        "in scope only when role Directory Writer is activated"
+    );
+    assert!(matches!(
+        &c.activated,
+        Activation::Computed {
+            state: CellState::InScope {
+                via: ScopePath::Role { .. }
+            }
+        }
+    ));
+    let u1 = rows(&r, U1);
+    assert_eq!(u1.len(), 2);
+    assert!(!u1[0].activated && u1[1].activated);
+    assert_eq!(u1[0].outcome, PairOutcome::NothingRequired);
+    assert_eq!(u1[1].outcome, PairOutcome::MfaOnly);
+    // U2 holds no eligible role: one row.
+    assert_eq!(rows(&r, U2).len(), 1);
+    assert_eq!(r.bins.at_rest.rows, 2);
+    assert_eq!(r.bins.activated.rows, 1);
+    // Twin: the same role held as active is in scope at rest, with no activated row.
+    let r = run(&role_snapshot("active", "complete"), &cases(BROWSER_CASE));
+    assert_eq!(
+        describe(&cell(&r, U1, P1).state),
+        "in scope via role Directory Writer (active)"
+    );
+    assert_eq!(rows(&r, U1).len(), 1);
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::MfaOnly);
+}
+
+#[test]
+fn eligible_read_unavailable_leaves_at_rest_decided() {
+    let r = run(
+        &role_snapshot("eligible", "unavailable"),
+        &cases(BROWSER_CASE),
+    );
+    let c = cell(&r, U1, P1);
+    assert_eq!(c.state, CellState::NotInScope);
+    assert_eq!(c.at_rest, CellState::NotInScope);
+    assert_eq!(c.activated, Activation::NotComputed);
+    assert!(r.notes.iter().any(|n| n == ELIGIBLE_NOT_READ));
+    assert_eq!(r.header.activated_rows, 0);
+    assert_eq!(r.bins.activated.rows, 0);
+    // Every at-rest outcome is decided.
+    assert!(r.outcomes.iter().all(|o| !o.outcome.is_not_evaluated()));
+    assert_eq!(r.header.not_evaluated_cells, 0);
+}
+
+#[test]
+fn partial_membership_read_gives_not_evaluated() {
+    let users = json!({"includeUsers": ["All"], "excludeGroups": [G1]});
+    let make = |read: &str| {
+        snapshot(
+            vec![policy(P1, "All but G1", users.clone(), &["mfa"])],
+            vec![user(U1, "Avery One"), user(U2, "Blake Two")],
+            json!({"groups": [group(G1, "Exempt", &[U2], &[U2], read)]}),
+        )
+    };
+    let r = run(&make("partial"), &cases(BROWSER_CASE));
+    // U1 is absent from a partially read excluded group: not evaluated, naming the read.
+    let missing = Missing::GroupMembers {
+        group_id: G1.into(),
+        group_name: "Exempt".into(),
+    };
+    assert_eq!(
+        cell(&r, U1, P1).state,
+        CellState::NotEvaluated {
+            because: missing.clone()
+        }
+    );
+    assert_eq!(
+        rows(&r, U1)[0].outcome,
+        PairOutcome::NotEvaluatedRead {
+            policy_id: P1.into(),
+            because: missing
+        }
+    );
+    assert_eq!(rows(&r, U1)[0].can_be_met, None);
+    // U2 is in what was read: excluded, decided.
+    assert!(matches!(cell(&r, U2, P1).state, CellState::Excluded { .. }));
+    assert_eq!(rows(&r, U2)[0].outcome, PairOutcome::NothingRequired);
+    assert_eq!(r.header.not_evaluated_cells, 1);
+    assert_eq!(r.bins.at_rest.not_evaluated, 1);
+    // Twin: the complete read decides U1.
+    let r = run(&make("complete"), &cases(BROWSER_CASE));
+    assert!(matches!(cell(&r, U1, P1).state, CellState::InScope { .. }));
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::MfaOnly);
+}
+
+#[test]
+fn partial_read_does_not_matter_when_a_condition_fails() {
+    // The policy targets legacy clients only; for a browser case membership can't change it.
+    let mut p = policy(
+        P1,
+        "Legacy",
+        json!({"includeUsers": ["All"], "excludeGroups": [G1]}),
+        &["block"],
+    );
+    p["conditions"]["clientAppTypes"] = json!(["exchangeActiveSync", "other"]);
+    let s = snapshot(
+        vec![p],
+        vec![user(U1, "Avery One")],
+        json!({"groups": [group(G1, "Exempt", &[], &[], "partial")]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert!(matches!(
+        cell(&r, U1, P1).state,
+        CellState::NotEvaluated { .. }
+    ));
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::NothingRequired);
+}
+
+#[test]
+fn direct_exclude_plus_partial_group_read_stays_excluded_via_user() {
+    let users = json!({"includeUsers": ["All"], "excludeUsers": [U1], "excludeGroups": [G1]});
+    let s = snapshot(
+        vec![policy(P1, "All", users, &["mfa"])],
+        vec![user(U1, "Avery One")],
+        json!({"groups": [group(G1, "Exempt", &[], &[], "partial")]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert_eq!(describe(&cell(&r, U1, P1).state), "excluded via user");
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::NothingRequired);
+}
+
+fn guest(id: &str, user_type: Option<&str>, state: Option<&str>) -> Value {
+    json!({
+        "id": id, "displayName": "Guest", "userPrincipalName": format!("{id}@example.test"),
+        "userType": user_type, "externalUserState": state, "accountEnabled": true
+    })
+}
+
+#[test]
+fn guest_type_include_and_unresolvable_guest_kind() {
+    let users = json!({
+        "includeGuestsOrExternalUsers": {
+            "guestOrExternalUserTypes": "b2bCollaborationGuest,b2bCollaborationMember",
+            "externalTenants": {"@odata.type": "#microsoft.graph.conditionalAccessAllExternalTenants", "membershipKind": "all"}
+        }
+    });
+    let s = snapshot(
+        vec![policy(P1, "Guests", users, &["mfa"])],
+        vec![
+            guest(U1, Some("Guest"), Some("Accepted")),
+            guest(U2, Some("Guest"), None),
+            user(U3, "Casey Three"),
+        ],
+        json!({}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert_eq!(
+        describe(&cell(&r, U1, P1).state),
+        "in scope via guest type b2bCollaborationGuest"
+    );
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::MfaOnly);
+    // userType Guest, never invited: a local guest or a self-service sign-up; the users read
+    // can't tell which.
+    assert_eq!(describe(&cell(&r, U2, P1).state), "not evaluated: users");
+    assert_eq!(
+        rows(&r, U2)[0].outcome,
+        PairOutcome::NotEvaluatedRead {
+            policy_id: P1.into(),
+            because: Missing::Users
+        }
+    );
+    assert_eq!(cell(&r, U3, P1).state, CellState::NotInScope);
+}
+
+#[test]
+fn nothing_required_trace_lists_every_policy_with_its_reason() {
+    let mut legacy = policy(P2, "Legacy", json!({"includeUsers": ["All"]}), &["block"]);
+    legacy["conditions"]["clientAppTypes"] = json!(["exchangeActiveSync", "other"]);
+    let s = snapshot(
+        vec![
+            policy(
+                P1,
+                "Everyone else",
+                json!({"includeUsers": ["All"], "excludeUsers": [U1]}),
+                &["mfa"],
+            ),
+            legacy,
+        ],
+        vec![user(U1, "Avery One")],
+        json!({}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    let row = rows(&r, U1)[0];
+    assert_eq!(row.outcome, PairOutcome::NothingRequired);
+    let trace = &r.traces[&row.trace];
+    assert_eq!(trace.policies.len(), 2);
+    let p1 = trace.policies.iter().find(|e| e.id == P1).unwrap();
+    assert!(matches!(
+        &p1.result,
+        TraceResult::DoesNotApply(NotApplying::Exclusion { id, .. }) if id == U1
+    ));
+    let p2 = trace.policies.iter().find(|e| e.id == P2).unwrap();
+    assert!(matches!(
+        &p2.result,
+        TraceResult::DoesNotApply(NotApplying::Condition { condition, .. })
+            if condition == "conditions.clientAppTypes"
+    ));
+    // The trace is a set: it says the policies combine together, never an order.
+    let text = serde_json::to_string(trace).unwrap().to_lowercase();
+    for word in ["first", "then"] {
+        assert!(
+            !text
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == word),
+            "{word}"
+        );
+    }
+    assert_eq!(trace.combination, COMBINATION);
+}
+
+#[test]
+fn disabled_account_is_listed_and_not_counted() {
+    let mut off = user(U2, "Blake Two");
+    off["accountEnabled"] = json!(false);
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "All",
+            json!({"includeUsers": ["All"]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One"), off],
+        json!({}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert_eq!(r.header.users, 2);
+    assert_eq!(r.header.disabled_accounts, 1);
+    assert!(r.users.iter().any(|u| u.id == U2 && !u.account_enabled));
+    assert_eq!(rows(&r, U2).len(), 1);
+    assert_eq!(r.bins.at_rest.rows, 1);
+    assert!(outcomes_csv(&r).contains(U2));
+    assert!(matrix_csv(&r).contains(U2));
+}
+
+#[test]
+fn policy_order_does_not_change_the_trace_key() {
+    let a = policy(P1, "A", json!({"includeUsers": ["All"]}), &["mfa"]);
+    let b = policy(
+        P2,
+        "B",
+        json!({"includeUsers": ["All"]}),
+        &["compliantDevice"],
+    );
+    let users = vec![user(U1, "Avery One")];
+    let one = run(
+        &snapshot(vec![a.clone(), b.clone()], users.clone(), json!({})),
+        &cases(BROWSER_CASE),
+    );
+    let two = run(
+        &snapshot(vec![b, a], users, json!({})),
+        &cases(BROWSER_CASE),
+    );
+    assert_eq!(one.outcomes, two.outcomes);
+    assert_eq!(
+        one.traces.keys().collect::<Vec<_>>(),
+        two.traces.keys().collect::<Vec<_>>()
+    );
+    // The key is the sha256 of the canonical JSON.
+    for (key, trace) in &one.traces {
+        let canonical = canonical_json(&serde_json::to_value(trace).unwrap());
+        assert_eq!(key, &ca_rehearsal::sha256::hex(canonical.as_bytes()));
+    }
+}
+
+#[test]
+fn bin_counts_equal_the_row_counts() {
+    let mut legacy = policy(P2, "Legacy", json!({"includeUsers": ["All"]}), &["block"]);
+    legacy["state"] = json!("enabledForReportingButNotEnforced");
+    legacy["conditions"]["clientAppTypes"] = json!(["exchangeActiveSync", "other"]);
+    let users = json!({
+        "includeUsers": ["All"],
+        "includeRoles": [R1],
+        "excludeGuestsOrExternalUsers": {
+            "guestOrExternalUserTypes": "internalGuest",
+            "externalTenants": {"membershipKind": "all"}
+        }
+    });
+    let s = snapshot(
+        vec![
+            policy(P1, "MFA or device", users, &["mfa", "compliantDevice"]),
+            legacy,
+        ],
+        vec![
+            user(U1, "Avery One"),
+            user(U2, "Blake Two"),
+            guest(U3, Some("Guest"), None),
+        ],
+        json!({
+            "roles": [{"templateId": R1, "displayName": "Directory Writer"}],
+            "roleAssignments": [{"principalId": U2, "roleTemplateId": R1, "kind": "eligible"}]
+        }),
+    );
+    let all = ca_rehearsal::default_cases();
+    assert_eq!(all.len(), 39);
+    let r = run(&s, &all);
+    for (bins, activated) in [(r.bins.at_rest, false), (r.bins.activated, true)] {
+        let n = r
+            .outcomes
+            .iter()
+            .filter(|o| o.activated == activated)
+            .count();
+        assert_eq!(bins.rows, n);
+        assert_eq!(bins.total(), bins.rows);
+    }
+    assert_eq!(r.bins.at_rest.rows, 3 * 39);
+    assert_eq!(r.bins.activated.rows, 39);
+    // A legacy client facing "mfa OR compliantDevice" can't meet it, and no other accepted
+    // control is available.
+    let eas = r
+        .outcomes
+        .iter()
+        .find(|o| o.user_id == U1 && o.case_id.contains("exchangeActiveSync"))
+        .unwrap();
+    assert_eq!(eas.outcome, PairOutcome::MfaOnly);
+    assert!(matches!(eas.can_be_met, Some(CanBeMet::No { .. })));
+    assert_eq!(
+        r.traces[&eas.trace].alternative,
+        Some(Alternative::NoneAvailable)
+    );
+    assert!(r.bins.at_rest.cannot_be_met >= 2);
+    // U3's guest kind can't be resolved: every pair is not evaluated.
+    assert!(rows(&r, U3).iter().all(|o| o.outcome.is_not_evaluated()));
+    assert_eq!(r.bins.at_rest.not_evaluated, 39);
+}
+
+#[test]
+fn named_location_needs_a_location_id() {
+    let mut p = policy(
+        P1,
+        "Outside the office",
+        json!({"includeUsers": ["All"]}),
+        &["mfa"],
+    );
+    p["conditions"]["locations"] = json!({"includeLocations": ["All"], "excludeLocations": [L1]});
+    let s = snapshot(
+        vec![p],
+        vec![user(U1, "Avery One")],
+        json!({"namedLocations": [{"id": L1, "displayName": "Office", "isTrusted": true}]}),
+    );
+    let kind_only = BROWSER_CASE.replace("\"other\"", "\"trustedNamedLocation\"");
+    let r = run(&s, &cases(&kind_only));
+    assert_eq!(
+        rows(&r, U1)[0].outcome,
+        PairOutcome::NotEvaluated {
+            policy_id: P1.into(),
+            condition: "conditions.locations.excludeLocations".into()
+        }
+    );
+    let named = format!("{kind_only}location = \"{L1}\"\n");
+    let r = run(&s, &cases(&named));
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::NothingRequired);
+    let other = format!("{kind_only}location = \"00000000-0000-4000-8000-000000000902\"\n");
+    assert_eq!(
+        rows(&run(&s, &cases(&other)), U1)[0].outcome,
+        PairOutcome::MfaOnly
+    );
+}
+
+#[test]
+fn csv_formula_guard_twin() {
+    let name = "=cmd|' /C calc'!A0";
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "Group",
+            json!({"includeGroups": [G1]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One")],
+        json!({"groups": [group(G1, name, &[U1], &[U1], "complete")]}),
+    );
+    let csv = matrix_csv(&run(&s, &cases(BROWSER_CASE)));
+    assert!(csv.contains(",'=cmd|' /C calc'!A0,"), "{csv}");
+    assert!(!csv.contains(",=cmd"));
+    assert!(csv
+        .lines()
+        .flat_map(|l| l.split(','))
+        .all(|c| !c.starts_with(['=', '+', '-', '@'])));
+}
+
+#[test]
+fn html_escape_twin() {
+    let script_group = "<script>alert(1)</script>";
+    let script_policy = "</script><img src=x onerror=alert(1)>";
+    let s = snapshot(
+        vec![
+            policy(P1, script_policy, json!({"includeGroups": [G1]}), &["mfa"]),
+            policy(P2, "Plain", json!({"includeUsers": ["All"]}), &["mfa"]),
+        ],
+        vec![user(U1, "<b>Avery</b>")],
+        json!({"groups": [group(G1, script_group, &[U1], &[U1], "complete")]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    let html = report_html(&r);
+    assert!(!html.contains("<script>alert"));
+    assert!(!html.contains("<img"));
+    assert!(!html.contains("<b>Avery"));
+    // Exactly the two script elements the report writes.
+    assert_eq!(html.matches("<script").count(), 2);
+    assert_eq!(html.matches("</script>").count(), 2);
+    assert!(html.contains("&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;"));
+    assert!(html.contains("\\u003cscript\\u003ealert(1)\\u003c/script\\u003e"));
+    // The embedded data still holds the names as they are.
+    let start = html.find("id=\"report-data\">").unwrap() + "id=\"report-data\">".len();
+    let end = start + html[start..].find("</script>").unwrap();
+    let data: Value = serde_json::from_str(&html[start..end]).unwrap();
+    assert!(data["policies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["name"] == script_policy));
+    // No external assets.
+    for needle in ["src=\"http", "href=\"http", "<link", "src=\"//"] {
+        assert!(!html.contains(needle), "{needle}");
+    }
+}
+
+#[test]
+fn json_and_report_carry_the_schema_version() {
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "All",
+            json!({"includeUsers": ["All"]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One")],
+        json!({}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    let traces: Value = serde_json::from_str(&traces_json(&r)).unwrap();
+    assert_eq!(traces["schemaVersion"], ca_rehearsal::SCHEMA_VERSION);
+    assert_eq!(traces["traces"].as_object().unwrap().len(), r.traces.len());
+    let full: Value = serde_json::from_str(&report_json(&r)).unwrap();
+    assert_eq!(full["schemaVersion"], ca_rehearsal::SCHEMA_VERSION);
+    assert!(report_html(&r).contains("Schema version 1."));
+}
+
+#[test]
+fn report_only_policy_is_listed_and_never_counted() {
+    let mut ro = policy(
+        P2,
+        "Trial block",
+        json!({"includeUsers": ["All"]}),
+        &["block"],
+    );
+    ro["state"] = json!("enabledForReportingButNotEnforced");
+    let s = snapshot(vec![ro], vec![user(U1, "Avery One")], json!({}));
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert_eq!(r.header.counted_policies, 0);
+    assert_eq!(r.header.report_only_policies, 1);
+    assert!(matches!(cell(&r, U1, P2).state, CellState::InScope { .. }));
+    assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::NothingRequired);
+    let entry = &r.traces[&rows(&r, U1)[0].trace].policies[0];
+    assert!(!entry.counted);
+    assert!(matches!(entry.result, TraceResult::Applies { .. }));
+}
+
+/// The pinned report for a committed synthetic snapshot.
+#[test]
+fn replay_pinned_report() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+    let snapshot: TenantSnapshot = serde_json::from_str(&read("coverage-snapshot.json")).unwrap();
+    let cases = parse_cases(&read("coverage-cases.toml")).unwrap();
+    let report = run(&snapshot, &cases);
+    let got: Value = serde_json::from_str(&report_json(&report)).unwrap();
+    let want: Value = serde_json::from_str(&read("coverage-report.json")).unwrap();
+    assert!(
+        got == want,
+        "the report differs from tests/fixtures/coverage-report.json; got:\n{}",
+        serde_json::to_string_pretty(&got).unwrap()
+    );
+}

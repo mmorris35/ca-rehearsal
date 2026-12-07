@@ -2,7 +2,7 @@
 //! with the names of the vectors that disagree.
 
 use ca_rehearsal::{
-    evaluate, gate, requires_mfa_on_every_sign_in, Account, ApplicationSuites,
+    evaluate, gate, requires_mfa_on_every_sign_in, Account, Alternative, ApplicationSuites,
     AuthenticationStrengthPolicy, CanBeMet, EvaluateOptions, MfaAnswer, Outcome, Policy,
     PolicyResult, SignInCase, StrengthCatalog,
 };
@@ -33,6 +33,9 @@ struct SignInExpected {
     /// Absent: not asserted. `null`: asserted None (Blocked or NotEvaluated).
     #[serde(default, deserialize_with = "present")]
     can_be_met: Option<Option<CanBeMet>>,
+    /// Absent: not asserted. `null`: asserted None (can_be_met is not No).
+    #[serde(default, deserialize_with = "present")]
+    alternative: Option<Option<Alternative>>,
 }
 
 /// Marks a field that is present (even as `null`), so absence can mean "not asserted".
@@ -161,6 +164,14 @@ fn signin_vectors() {
                 failures.push(format!(
                     "{}: canBeMet expected {want:?}, got {:?}",
                     v.name, got.can_be_met
+                ));
+            }
+        }
+        if let Some(want) = &v.expected.alternative {
+            if &got.alternative != want {
+                failures.push(format!(
+                    "{}: alternative expected {want:?}, got {:?}",
+                    v.name, got.alternative
                 ));
             }
         }
