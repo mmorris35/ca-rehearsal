@@ -11,6 +11,7 @@ use crate::policy::{
 use crate::strength::{resolve, StrengthCatalog, StrengthStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// The location id of "All Compliant Network locations".
@@ -53,7 +54,16 @@ pub struct SignInCase {
     /// Device attributes for device filter rules; `None` when the case has none.
     #[serde(default)]
     pub device_attributes: Option<DeviceAttributes>,
+    /// The device's join type as a device `trustType` value: `AzureAD` (Entra joined),
+    /// `ServerAD` (hybrid joined) or `Workplace` (Entra registered). `None` when the case does not
+    /// say; the hybrid joined device control and any `trustType` filter then stay undecided.
+    // doc: /microsoftdocs/entra-docs | filter for devices trustType values AzureAD ServerAD Workplace meaning joined hybrid registered | trustType is AzureAD for Entra joined, ServerAD for Entra hybrid joined and Workplace for Entra registered devices
+    #[serde(default)]
+    pub join_type: Option<String>,
 }
+
+/// The device `trustType` value of a hybrid joined device.
+pub const HYBRID_JOINED: &str = "ServerAD";
 
 /// The account signing in. Groups are transitive; roles are ACTIVE role template ids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +76,11 @@ pub struct Account {
     /// Its conditionalAccessGuestOrExternalUserTypes value, when known.
     #[serde(default)]
     pub guest_type: Option<String>,
+    /// The tenant id the guest or external user comes from, when known. Needed for guest
+    /// selectors that enumerate external tenants.
+    // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessEnumeratedExternalTenants members tenant ids home tenant of guest or external user | members is the collection of tenant ids that scopes a policy for guests and external users; a sign-in records the guest's tenant id as externalTenantId
+    #[serde(default)]
+    pub home_tenant_id: Option<String>,
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default)]
@@ -189,6 +204,97 @@ pub struct Evaluation {
     /// Disabled policy ids, sorted.
     pub disabled: Vec<String>,
     pub outcome: Outcome,
+    /// Whether the case can meet the requirement in `outcome`. `None` when the outcome is
+    /// Blocked or NotEvaluated (there is nothing to meet). The outcome itself still reports what
+    /// is required, never Blocked because a requirement can't be met.
+    pub can_be_met: Option<CanBeMet>,
+}
+
+/// Whether the case can meet the reported requirement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CanBeMet {
+    /// The docs confirm the case can satisfy every control in the requirement.
+    Yes,
+    /// A doc says the case can't satisfy `control`, which policy `policy_id` requires.
+    No {
+        #[serde(rename = "policyId")]
+        policy_id: String,
+        control: Control,
+        reason: Unmet,
+    },
+    /// Undecided; `path` names the case input the docs or the case leave open (for example
+    /// `case.clientAppType` or `case.browser`).
+    Unknown { path: String },
+}
+
+/// Why a control can't be met, with the case value that decides it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Unmet {
+    /// Legacy authentication clients support neither MFA nor passing device state.
+    LegacyClient {
+        #[serde(rename = "clientAppType")]
+        client_app_type: String,
+    },
+    /// A compliant device is required and the case device is not compliant.
+    DeviceNotCompliant {
+        #[serde(rename = "deviceState")]
+        device_state: DeviceState,
+    },
+    /// A hybrid joined device is required and the case device has another join type.
+    NotHybridJoined {
+        #[serde(rename = "joinType")]
+        join_type: String,
+    },
+    /// The control supports only some platforms, and not this one.
+    UnsupportedPlatform { platform: String },
+}
+
+/// Application suite name (an `includeApplications`/`excludeApplications` value such as
+/// `Office365` or `MicrosoftAdminPortals`) to the application ids it covers. Supplied by the
+/// caller; the library holds no suite contents.
+pub type ApplicationSuites = BTreeMap<String, Vec<String>>;
+
+/// Inputs to [`evaluate`] beyond the policies, the case, the account and the strength catalog.
+/// New inputs are added here, so adding one does not change the signature again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EvaluateOptions {
+    /// Suite membership. A suite with no entry stays NotEvaluated.
+    pub suites: ApplicationSuites,
+}
+
+impl EvaluateOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the suite map.
+    pub fn with_suites(mut self, suites: ApplicationSuites) -> Self {
+        self.suites = suites;
+        self
+    }
+}
+
+impl Outcome {
+    /// The member path of a NotEvaluated outcome, the key a report groups by.
+    pub fn condition_path(&self) -> Option<&str> {
+        match self {
+            Outcome::NotEvaluated { condition, .. } => Some(condition.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl PolicyResult {
+    /// The member path of a NotEvaluated result, the key a report groups by.
+    pub fn condition_path(&self) -> Option<&str> {
+        match self {
+            PolicyResult::NotEvaluated { condition } => Some(condition.as_str()),
+            _ => None,
+        }
+    }
 }
 
 /// Question 2 for one sign-in case.
@@ -198,6 +304,7 @@ pub fn evaluate(
     case: &SignInCase,
     account: &Account,
     catalog: &StrengthCatalog,
+    options: &EvaluateOptions,
 ) -> Evaluation {
     let mut sorted: Vec<&Policy> = policies.iter().collect();
     sorted.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
@@ -210,9 +317,11 @@ pub fn evaluate(
             PolicyState::Disabled => disabled.push(p.id.clone()),
             PolicyState::ReportOnly => report_only.push(PolicyTrace {
                 id: p.id.clone(),
-                result: applicability(p, case, account, catalog),
+                result: applicability(p, case, account, catalog, options),
             }),
-            PolicyState::Enabled => enforced.push((p, applicability(p, case, account, catalog))),
+            PolicyState::Enabled => {
+                enforced.push((p, applicability(p, case, account, catalog, options)))
+            }
             PolicyState::Unknown => enforced.push((
                 p,
                 PolicyResult::NotEvaluated {
@@ -221,7 +330,7 @@ pub fn evaluate(
             )),
         }
     }
-    let outcome = combine(&enforced, case, catalog);
+    let (outcome, can_be_met) = combine(&enforced, case, catalog);
     Evaluation {
         policies: enforced
             .into_iter()
@@ -233,6 +342,7 @@ pub fn evaluate(
         report_only,
         disabled,
         outcome,
+        can_be_met,
     }
 }
 
@@ -257,6 +367,7 @@ pub fn applicability(
     case: &SignInCase,
     account: &Account,
     catalog: &StrengthCatalog,
+    options: &EvaluateOptions,
 ) -> PolicyResult {
     if let Some(condition) = gate::unevaluated_member(policy) {
         return PolicyResult::NotEvaluated { condition };
@@ -264,7 +375,7 @@ pub fn applicability(
     let (user_step, via) = users(policy, account);
     let steps = [
         user_step,
-        applications(policy, case),
+        applications(policy, case, &options.suites),
         client_app_types(policy, case),
         platforms(policy, case),
         locations(policy, case),
@@ -330,13 +441,29 @@ fn guest_selector(sel: &GuestsOrExternalUsers, account: &Account) -> Result<Opti
     if !types.iter().any(|t| t == guest_type) {
         return Ok(None);
     }
-    match &sel.external_tenants {
-        None => Ok(Some(guest_type.clone())),
-        Some(t) if t.get("membershipKind").and_then(Value::as_str) == Some("all") => {
-            Ok(Some(guest_type.clone()))
+    let Some(tenants) = &sel.external_tenants else {
+        return Ok(Some(guest_type.clone()));
+    };
+    match tenants.get("membershipKind").and_then(Value::as_str) {
+        Some("all") => Ok(Some(guest_type.clone())),
+        // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessEnumeratedExternalTenants members tenant ids home tenant of guest or external user | membershipKind enumerated lists the tenant ids, in members, that the policy scopes for guests and external users
+        // doc: /microsoftdocs/entra-docs | Conditional Access guest or external users specify external Microsoft Entra organizations tenant ID home tenant of the user | one or more tenants can be specified for the selected user types, or all tenants
+        Some("enumerated") => {
+            let Some(members) = tenants.get("members").and_then(Value::as_array) else {
+                return Err(());
+            };
+            // Without the home tenant the selector can't be decided.
+            let Some(home) = &account.home_tenant_id else {
+                return Err(());
+            };
+            if members.iter().any(|m| m.as_str() == Some(home.as_str())) {
+                Ok(Some(guest_type.clone()))
+            } else {
+                Ok(None)
+            }
         }
-        // Enumerated tenants: the account does not carry its home tenant.
-        Some(_) => Err(()),
+        // unknownFutureValue or anything else the docs do not describe.
+        _ => Err(()),
     }
 }
 
@@ -448,7 +575,7 @@ fn users(policy: &Policy, account: &Account) -> (Step, Option<Via>) {
 }
 
 /// Application ids are GUIDs; anything else in the lists (other than All and None) is a suite
-/// such as Office365 or MicrosoftAdminPortals, whose members the case does not list.
+/// such as Office365 or MicrosoftAdminPortals, whose members only the caller's suite map gives.
 fn is_guid(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
@@ -458,7 +585,14 @@ fn is_guid(s: &str) -> bool {
         })
 }
 
-fn applications(policy: &Policy, case: &SignInCase) -> Step {
+/// Whether a suite value covers the application: `Some(bool)`, or `None` when the suite has no
+/// entry in the caller's map.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessApplications includeApplications Office365 MicrosoftAdminPortals app suite values | includeApplications and excludeApplications hold appIds, or the suites Office365 and MicrosoftAdminPortals whose contents are listed on separate pages
+fn suite_covers(suite: &str, app: &str, suites: &ApplicationSuites) -> Option<bool> {
+    suites.get(suite).map(|ids| ids.iter().any(|id| id == app))
+}
+
+fn applications(policy: &Policy, case: &SignInCase, suites: &ApplicationSuites) -> Step {
     let default_apps = Default::default();
     let a = policy
         .conditions
@@ -500,20 +634,42 @@ fn applications(policy: &Policy, case: &SignInCase) -> Step {
         return Step::Pass;
     }
     // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessApplications properties includeApplications excludeApplications includeUserActions includeAuthenticationContextClassReferences applicationFilter | includeApplications applies unless the appId is explicitly excluded in excludeApplications
-    if exclude.iter().any(|x| x == app) {
-        return condition_fail(
-            "conditions.applications.excludeApplications",
-            json!(exclude),
-            json!(app),
-        );
+    let mut exclude_unknown = false;
+    for x in exclude {
+        let excluded = if x == app {
+            Some(true)
+        } else if is_guid(x) {
+            Some(false)
+        } else {
+            suite_covers(x, app, suites)
+        };
+        match excluded {
+            Some(true) => {
+                return condition_fail(
+                    "conditions.applications.excludeApplications",
+                    json!(exclude),
+                    json!(app),
+                )
+            }
+            Some(false) => {}
+            None => exclude_unknown = true,
+        }
     }
-    if exclude.iter().any(|x| !is_guid(x)) {
+    if exclude_unknown {
         return Step::Unknown("conditions.applications.excludeApplications".into());
     }
     if include_all || include.iter().any(|x| x == app) {
         return Step::Pass;
     }
-    if include.iter().any(|x| !is_guid(x) && x != "None") {
+    let mut include_unknown = false;
+    for x in include.iter().filter(|x| !is_guid(x) && x.as_str() != "None") {
+        match suite_covers(x, app, suites) {
+            Some(true) => return Step::Pass,
+            Some(false) => {}
+            None => include_unknown = true,
+        }
+    }
+    if include_unknown {
         return Step::Unknown("conditions.applications.includeApplications".into());
     }
     condition_fail(
@@ -654,9 +810,16 @@ fn device_filter(policy: &Policy, case: &SignInCase) -> Step {
     let Some(rule) = f.rule.as_deref() else {
         return Step::Unknown("conditions.devices.deviceFilter.rule".into());
     };
-    let usable = case.device_state == DeviceState::Compliant;
-    let Some(matched) = device_filter::rule_matches(rule, case.device_attributes.as_ref(), usable)
-    else {
+    // doc: /microsoftdocs/entra-docs | filter for devices condition include exclude mode unregistered devices behavior policy applies | with extensionAttributes1-15 on a registered device not under device management, the policy applies only if the device is compliant or hybrid joined
+    let hybrid = case
+        .join_type
+        .as_deref()
+        .is_some_and(|j| j.eq_ignore_ascii_case(HYBRID_JOINED));
+    let usable = case.device_state == DeviceState::Compliant || hybrid;
+    let Some(attributes) = attributes_with_join_type(case) else {
+        return Step::Unknown("conditions.devices.deviceFilter.rule".into());
+    };
+    let Some(matched) = device_filter::rule_matches(rule, attributes.as_ref(), usable) else {
         return Step::Unknown("conditions.devices.deviceFilter.rule".into());
     };
     // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessDevices deviceFilter mode rule conditionalAccessFilter | mode include applies the policy to matching devices; exclude leaves matching devices out
@@ -674,6 +837,24 @@ fn device_filter(policy: &Policy, case: &SignInCase) -> Step {
             json!(case.device_attributes),
         )
     }
+}
+
+/// The case's device attributes with `trustType` filled from the join type. `None` when the two
+/// disagree (the case contradicts itself); `Some(None)` when there is nothing to give.
+// doc: /microsoftdocs/entra-docs | filter for devices trustType values AzureAD ServerAD Workplace meaning joined hybrid registered | the device filter attribute trustType takes AzureAD, ServerAD or Workplace
+fn attributes_with_join_type(case: &SignInCase) -> Option<Option<DeviceAttributes>> {
+    let Some(join) = &case.join_type else {
+        return Some(case.device_attributes.clone());
+    };
+    let mut attrs = case.device_attributes.clone().unwrap_or_default();
+    match attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case("trustType")) {
+        Some((_, Some(v))) if v == join => {}
+        Some(_) => return None,
+        None => {
+            attrs.insert("trustType".into(), Some(join.clone()));
+        }
+    }
+    Some(Some(attrs))
 }
 
 // doc: /microsoftdocs/entra-docs | sign-in risk condition user risk condition policy applies when risk level selected no risk | risk-based policies apply only if the sign-in or user risk level matches a configured level
@@ -823,23 +1004,40 @@ fn grant_eval(demand: &GrantDemand) -> GrantEval {
     GrantEval::Alternatives(alternatives)
 }
 
-/// Whether the case can meet a set of requirement bits: `Some(bool)` or `None` when unknown.
-fn satisfiable(bits: u8, device: DeviceState) -> Option<bool> {
+/// Whether the case can meet a set of requirement bits when choosing the reported requirement:
+/// `Some(bool)` or `None` when unknown. MFA is assumed possible here (see [`can_be_met`] for
+/// what the docs say about each control).
+fn satisfiable(bits: u8, case: &SignInCase) -> Option<bool> {
     let mut unknown = false;
-    if bits & COMPLIANT != 0 && device != DeviceState::Compliant {
+    if bits & COMPLIANT != 0 && case.device_state != DeviceState::Compliant {
         return Some(false);
     }
     if bits & JOINED != 0 {
-        // The case does not say whether a managed device is hybrid joined.
-        if device == DeviceState::Unmanaged {
-            return Some(false);
+        match joined(case) {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => unknown = true,
         }
-        unknown = true;
     }
     if unknown {
         None
     } else {
         Some(true)
+    }
+}
+
+/// Whether the case device is hybrid joined: decided by the join type when the case gives one.
+// doc: /microsoftdocs/entra-docs | Require Microsoft Entra hybrid joined device grant control domainJoinedDevice trustType ServerAD | the domainJoinedDevice control requires a Microsoft Entra hybrid joined device; trustType ServerAD represents Microsoft Entra hybrid joined devices
+fn joined(case: &SignInCase) -> Option<bool> {
+    match case.join_type.as_deref() {
+        Some(j) if j.eq_ignore_ascii_case(HYBRID_JOINED) => Some(true),
+        Some(j) if j.eq_ignore_ascii_case("AzureAD") || j.eq_ignore_ascii_case("Workplace") => {
+            Some(false)
+        }
+        Some(_) => None,
+        // Without a join type: an unmanaged device is not hybrid joined; a managed one might be.
+        None if case.device_state == DeviceState::Unmanaged => Some(false),
+        None => None,
     }
 }
 
@@ -856,43 +1054,61 @@ const CANDIDATES: [u8; 8] = [
     MFA | COMPLIANT | JOINED,
 ];
 
+/// One applying policy's grant: its id, the alternatives and the controls as written.
+struct Grant<'a> {
+    id: &'a str,
+    alternatives: Vec<u8>,
+    demand: GrantDemand,
+}
+
 fn combine(
     enforced: &[(&Policy, PolicyResult)],
     case: &SignInCase,
     catalog: &StrengthCatalog,
-) -> Outcome {
-    let mut grants: Vec<(&str, Vec<u8>)> = Vec::new();
+) -> (Outcome, Option<CanBeMet>) {
+    let mut grants: Vec<Grant> = Vec::new();
     let mut blocked = false;
     for (p, result) in enforced {
         match result {
             PolicyResult::NotEvaluated { condition } => {
-                return Outcome::NotEvaluated {
-                    policy_id: p.id.clone(),
-                    condition: condition.clone(),
-                }
+                return (
+                    Outcome::NotEvaluated {
+                        policy_id: p.id.clone(),
+                        condition: condition.clone(),
+                    },
+                    None,
+                )
             }
             PolicyResult::DoesNotApply(_) => {}
             PolicyResult::Applies { .. } => {
-                match grant_eval(&demand(p.grant_controls.as_ref(), catalog)) {
+                let written = demand(p.grant_controls.as_ref(), catalog);
+                match grant_eval(&written) {
                     GrantEval::Unknown(condition) => {
-                        return Outcome::NotEvaluated {
-                            policy_id: p.id.clone(),
-                            condition,
-                        }
+                        return (
+                            Outcome::NotEvaluated {
+                                policy_id: p.id.clone(),
+                                condition,
+                            },
+                            None,
+                        )
                     }
                     GrantEval::Block => blocked = true,
-                    GrantEval::Alternatives(a) => grants.push((p.id.as_str(), a)),
+                    GrantEval::Alternatives(alternatives) => grants.push(Grant {
+                        id: p.id.as_str(),
+                        alternatives,
+                        demand: written,
+                    }),
                 }
             }
         }
     }
     if blocked {
-        return Outcome::Blocked;
+        return (Outcome::Blocked, None);
     }
     let covers = |set: u8| {
         grants
             .iter()
-            .all(|(_, alts)| alts.iter().any(|a| a & !set == 0))
+            .all(|g| g.alternatives.iter().any(|a| a & !set == 0))
     };
     let mut fallback = None;
     for set in CANDIDATES {
@@ -902,24 +1118,215 @@ fn combine(
         if fallback.is_none() {
             fallback = Some(set);
         }
-        match satisfiable(set, case.device_state) {
-            Some(true) => return outcome_of(set),
+        match satisfiable(set, case) {
+            Some(true) => return (outcome_of(set), Some(can_be_met(set, &grants, case))),
             Some(false) => {}
             None => {
                 let id = grants
                     .iter()
-                    .find(|(_, alts)| alts.iter().any(|a| a & JOINED != 0))
-                    .map(|(id, _)| id.to_string())
+                    .find(|g| g.alternatives.iter().any(|a| a & JOINED != 0))
+                    .map(|g| g.id.to_string())
                     .unwrap_or_default();
-                return Outcome::NotEvaluated {
-                    policy_id: id,
-                    condition: "grantControls.builtInControls".into(),
-                };
+                return (
+                    Outcome::NotEvaluated {
+                        policy_id: id,
+                        condition: "grantControls.builtInControls".into(),
+                    },
+                    None,
+                );
             }
         }
     }
     // No set the case can meet: report the weakest requirement.
-    outcome_of(fallback.unwrap_or(MFA | COMPLIANT | JOINED))
+    let set = fallback.unwrap_or(MFA | COMPLIANT | JOINED);
+    (outcome_of(set), Some(can_be_met(set, &grants, case)))
+}
+
+/// One control's verdict for the case.
+enum Check {
+    Yes,
+    No(Unmet),
+    Unknown(&'static str),
+}
+
+/// Whether the case can meet the chosen requirement set. Any control a doc says can't be met
+/// gives No; otherwise any undecided control gives Unknown; otherwise Yes.
+fn can_be_met(set: u8, grants: &[Grant], case: &SignInCase) -> CanBeMet {
+    let mut unknown = None;
+    for bit in [MFA, COMPLIANT, JOINED] {
+        if set & bit == 0 {
+            continue;
+        }
+        match check(bit, case) {
+            Check::Yes if bit == MFA && custom_strength_needed(set, grants) => {
+                if unknown.is_none() {
+                    unknown = Some("account.authenticationMethods");
+                }
+            }
+            Check::Yes => {}
+            Check::No(reason) => {
+                let (policy_id, control) = requiring_policy(bit, set, grants);
+                return CanBeMet::No {
+                    policy_id,
+                    control,
+                    reason,
+                };
+            }
+            Check::Unknown(path) => {
+                if unknown.is_none() {
+                    unknown = Some(path);
+                }
+            }
+        }
+    }
+    match unknown {
+        Some(path) => CanBeMet::Unknown { path: path.into() },
+        None => CanBeMet::Yes,
+    }
+}
+
+/// The id of the built-in Multifactor authentication strength.
+const BUILT_IN_MULTIFACTOR_STRENGTH: &str = "00000000-0000-0000-0000-000000000002";
+
+/// Whether some policy needs MFA within `set` and asks for it through an authentication strength
+/// other than the built-in Multifactor one. Such a strength may allow only methods the account
+/// has not registered, which the case does not say.
+// doc: /microsoftdocs/entra-docs | authentication strength and require multifactor authentication cannot be used together same policy grant | the built-in Multifactor authentication strength is equivalent to the Require multifactor authentication control
+fn custom_strength_needed(set: u8, grants: &[Grant]) -> bool {
+    grants.iter().any(|g| {
+        let needs_mfa = !g
+            .alternatives
+            .iter()
+            .any(|a| a & !set == 0 && a & MFA == 0);
+        needs_mfa
+            && matches!(
+                control_for(MFA, &g.demand.controls),
+                Control::AuthenticationStrength { id, .. }
+                    if id.as_deref() != Some(BUILT_IN_MULTIFACTOR_STRENGTH)
+            )
+    })
+}
+
+/// The policy (first by id) that needs `bit` within `set`: none of its alternatives inside the
+/// set does without it. Returns its id and the control, as written, that carries the bit.
+fn requiring_policy(bit: u8, set: u8, grants: &[Grant]) -> (String, Control) {
+    let needs = |g: &&Grant| {
+        !g.alternatives
+            .iter()
+            .any(|a| a & !set == 0 && a & bit == 0)
+    };
+    let g = grants
+        .iter()
+        .find(needs)
+        .or_else(|| grants.iter().find(|g| g.alternatives.iter().any(|a| a & bit != 0)));
+    let Some(g) = g else {
+        return (String::new(), control_for(bit, &[]));
+    };
+    (g.id.to_string(), control_for(bit, &g.demand.controls))
+}
+
+fn control_for(bit: u8, controls: &[Control]) -> Control {
+    let found = controls.iter().find(|c| match c {
+        Control::Mfa => bit == MFA,
+        Control::AuthenticationStrength {
+            multifactor: Some(true),
+            ..
+        } => bit == MFA,
+        Control::Device { name } if name == "compliantDevice" => bit == COMPLIANT,
+        Control::Device { .. } => bit == JOINED,
+        _ => false,
+    });
+    match (found, bit) {
+        (Some(c), _) => c.clone(),
+        (None, MFA) => Control::Mfa,
+        (None, COMPLIANT) => Control::Device {
+            name: "compliantDevice".into(),
+        },
+        (None, _) => Control::Device {
+            name: "domainJoinedDevice".into(),
+        },
+    }
+}
+
+fn platform_is(case: &SignInCase, names: &[&str]) -> bool {
+    names.iter().any(|n| case.platform.eq_ignore_ascii_case(n))
+}
+
+/// The documented conditionalAccessDevicePlatform values a case can carry.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessPlatforms includePlatforms excludePlatforms conditionalAccessDevicePlatform values | values: android, iOS, windows, windowsPhone, macOS, linux, all, unknownFutureValue
+const KNOWN_PLATFORMS: [&str; 6] = ["android", "iOS", "windows", "windowsPhone", "macOS", "linux"];
+
+/// What the docs say about one control for this case.
+fn check(bit: u8, case: &SignInCase) -> Check {
+    let client = case.client_app_type.as_str();
+    // doc: /microsoftdocs/entra-docs | legacy authentication Exchange ActiveSync other clients cannot do multifactor authentication blocked when MFA required | legacy authentication clients (Exchange ActiveSync and other clients) don't support MFA and don't pass device state, so grant controls such as MFA or compliant devices block them
+    if client.eq_ignore_ascii_case("exchangeActiveSync") || client.eq_ignore_ascii_case("other") {
+        return Check::No(Unmet::LegacyClient {
+            client_app_type: case.client_app_type.clone(),
+        });
+    }
+    let browser = client.eq_ignore_ascii_case("browser");
+    // doc: /microsoftdocs/entra-docs | legacy authentication Exchange ActiveSync other clients cannot do multifactor authentication blocked when MFA required | modern authentication clients are browser, and mobile apps and desktop clients
+    if !browser && !client.eq_ignore_ascii_case("mobileAppsAndDesktopClients") {
+        return Check::Unknown("case.clientAppType");
+    }
+    match bit {
+        // doc: /microsoftdocs/entra-docs | Require multifactor authentication grant user not registered for MFA prompted to register combined registration | when Conditional Access requires MFA, a user without MFA methods is asked to register them when using the resource
+        MFA => Check::Yes,
+        COMPLIANT => {
+            // doc: /microsoftdocs/entra-docs | Require device to be marked as compliant grant control device not compliant or not enrolled user blocked enroll Intune | a require-compliant-device policy blocks users whose devices aren't enrolled; devices must be registered before they can be marked compliant
+            if case.device_state != DeviceState::Compliant {
+                return Check::No(Unmet::DeviceNotCompliant {
+                    device_state: case.device_state,
+                });
+            }
+            // doc: /microsoftdocs/entra-docs | Conditional Access supported browsers device state compliant device policy browser support | the compliant device control only supports Windows 10+, iOS, Android, macOS and Linux Ubuntu devices
+            if platform_is(case, &["windowsPhone"]) {
+                return Check::No(Unmet::UnsupportedPlatform {
+                    platform: case.platform.clone(),
+                });
+            }
+            if !platform_is(case, &["windows", "iOS", "android", "macOS"]) {
+                // linux (the docs name Ubuntu only) or a platform the docs do not list.
+                return Check::Unknown("case.platform");
+            }
+            device_client(browser)
+        }
+        _ => {
+            match case.join_type.as_deref() {
+                None => return Check::Unknown("case.joinType"),
+                Some(j) if j.eq_ignore_ascii_case(HYBRID_JOINED) => {}
+                Some(j)
+                    if j.eq_ignore_ascii_case("AzureAD") || j.eq_ignore_ascii_case("Workplace") =>
+                {
+                    return Check::No(Unmet::NotHybridJoined {
+                        join_type: j.to_string(),
+                    })
+                }
+                Some(_) => return Check::Unknown("case.joinType"),
+            }
+            // doc: /microsoftdocs/entra-docs | Require Microsoft Entra hybrid joined device grant control domainJoinedDevice trustType ServerAD | the hybrid joined device control only supports domain-joined Windows down-level and Windows current devices
+            if !platform_is(case, &KNOWN_PLATFORMS) {
+                return Check::Unknown("case.platform");
+            }
+            if !platform_is(case, &["windows"]) {
+                return Check::No(Unmet::UnsupportedPlatform {
+                    platform: case.platform.clone(),
+                });
+            }
+            device_client(browser)
+        }
+    }
+}
+
+/// A device control through a browser depends on the browser, which the case does not carry.
+// doc: /microsoftdocs/entra-docs | Conditional Access supported browsers device state compliant device policy browser support | only listed browsers satisfy a device policy, and the device check fails in private mode or with cookies disabled
+fn device_client(browser: bool) -> Check {
+    if browser {
+        Check::Unknown("case.browser")
+    } else {
+        Check::Yes
+    }
 }
 
 fn outcome_of(set: u8) -> Outcome {
@@ -1040,6 +1447,7 @@ mod tests {
             sign_in_risk: None,
             user_risk: None,
             device_attributes: None,
+            join_type: None,
         }
     }
 
@@ -1051,7 +1459,14 @@ mod tests {
     }
 
     fn outcome(policies: &[Policy], c: &SignInCase) -> Outcome {
-        evaluate(policies, c, &account(), &StrengthCatalog::new()).outcome
+        evaluate(
+            policies,
+            c,
+            &account(),
+            &StrengthCatalog::new(),
+            &EvaluateOptions::new(),
+        )
+        .outcome
     }
 
     #[test]
@@ -1155,6 +1570,7 @@ mod tests {
             &case(DeviceState::Unmanaged),
             &account(),
             &StrengthCatalog::new(),
+            &EvaluateOptions::new(),
         );
         assert_eq!(e.outcome, Outcome::MfaOnly);
         assert_eq!(e.report_only.len(), 1);
@@ -1183,8 +1599,15 @@ mod tests {
             &c,
             &account(),
             &StrengthCatalog::new(),
+            &EvaluateOptions::new(),
         );
-        let e2 = evaluate(&[b, a], &c, &account(), &StrengthCatalog::new());
+        let e2 = evaluate(
+            &[b, a],
+            &c,
+            &account(),
+            &StrengthCatalog::new(),
+            &EvaluateOptions::new(),
+        );
         assert_eq!(e1, e2);
         assert_eq!(e1.policies[0].id, "a");
         assert_eq!(e1.outcome, Outcome::MfaPlusDevice);
@@ -1199,7 +1622,15 @@ mod tests {
             grant("OR", &["mfa"]),
         );
         let mut c = case(DeviceState::Unmanaged);
-        let r = |c: &SignInCase| applicability(&p, c, &account(), &StrengthCatalog::new());
+        let r = |c: &SignInCase| {
+            applicability(
+                &p,
+                c,
+                &account(),
+                &StrengthCatalog::new(),
+                &EvaluateOptions::new(),
+            )
+        };
         assert_eq!(
             r(&c),
             PolicyResult::NotEvaluated {
@@ -1235,6 +1666,7 @@ mod tests {
             &case(DeviceState::Unmanaged),
             &account(),
             &StrengthCatalog::new(),
+            &EvaluateOptions::new(),
         );
         assert_eq!(
             r,
@@ -1261,6 +1693,7 @@ mod tests {
                 &case(DeviceState::Unmanaged),
                 acc,
                 &StrengthCatalog::new(),
+                &EvaluateOptions::new(),
             )
         };
         assert_eq!(
@@ -1355,7 +1788,13 @@ mod tests {
             );
             let mut c = case(DeviceState::Unmanaged);
             c.application = app.into();
-            applicability(&p, &c, &account(), &StrengthCatalog::new())
+            applicability(
+                &p,
+                &c,
+                &account(),
+                &StrengthCatalog::new(),
+                &EvaluateOptions::new(),
+            )
         };
         assert!(matches!(
             r(json!({"includeApplications": [APP]}), APP),
@@ -1385,5 +1824,314 @@ mod tests {
             r(json!({"includeApplications": ["All"]}), "All"),
             PolicyResult::Applies { .. }
         ));
+    }
+
+    fn eval_with(policies: &[Policy], c: &SignInCase, options: &EvaluateOptions) -> Evaluation {
+        evaluate(policies, c, &account(), &StrengthCatalog::new(), options)
+    }
+
+    #[test]
+    fn two_risk_conditions_give_two_paths() {
+        let p = [
+            policy(
+                "p1",
+                "enabled",
+                all(json!({"signInRiskLevels": ["high"]})),
+                grant("OR", &["mfa"]),
+            ),
+            policy(
+                "p2",
+                "enabled",
+                all(json!({"userRiskLevels": ["high"]})),
+                grant("OR", &["mfa"]),
+            ),
+        ];
+        let e = eval_with(&p, &case(DeviceState::Unmanaged), &EvaluateOptions::new());
+        let paths: Vec<Option<&str>> = e
+            .policies
+            .iter()
+            .map(|t| t.result.condition_path())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                Some("conditions.signInRiskLevels"),
+                Some("conditions.userRiskLevels")
+            ]
+        );
+        assert_ne!(paths[0], paths[1]);
+        // The outcome names the first policy by id, with the same path as its trace.
+        assert_eq!(e.outcome.condition_path(), paths[0]);
+        assert_eq!(e.can_be_met, None);
+    }
+
+    #[test]
+    fn can_be_met_twins() {
+        let mfa = [policy("p1", "enabled", all(json!({})), grant("OR", &["mfa"]))];
+        let mut c = case(DeviceState::Unmanaged);
+        assert_eq!(
+            eval_with(&mfa, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Yes)
+        );
+        c.client_app_type = "exchangeActiveSync".into();
+        let e = eval_with(&mfa, &c, &EvaluateOptions::new());
+        assert_eq!(e.outcome, Outcome::MfaOnly);
+        assert_eq!(
+            e.can_be_met,
+            Some(CanBeMet::No {
+                policy_id: "p1".into(),
+                control: Control::Mfa,
+                reason: Unmet::LegacyClient {
+                    client_app_type: "exchangeActiveSync".into()
+                }
+            })
+        );
+        c.client_app_type = "someFutureClient".into();
+        assert_eq!(
+            eval_with(&mfa, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Unknown {
+                path: "case.clientAppType".into()
+            })
+        );
+        let block = [policy("p1", "enabled", all(json!({})), grant("OR", &["block"]))];
+        assert_eq!(eval_with(&block, &c, &EvaluateOptions::new()).can_be_met, None);
+        // Nothing required: nothing to meet.
+        assert_eq!(
+            eval_with(&[], &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Yes)
+        );
+    }
+
+    #[test]
+    fn can_be_met_names_the_policy_that_needs_the_control() {
+        // p1 can be met by MFA alone, p2 needs a compliant device: p2 is named.
+        let p = [
+            policy("p1", "enabled", all(json!({})), grant("OR", &["mfa"])),
+            policy(
+                "p2",
+                "enabled",
+                all(json!({})),
+                grant("OR", &["compliantDevice"]),
+            ),
+        ];
+        let e = eval_with(&p, &case(DeviceState::Unmanaged), &EvaluateOptions::new());
+        assert_eq!(e.outcome, Outcome::MfaPlusDevice);
+        assert_eq!(
+            e.can_be_met,
+            Some(CanBeMet::No {
+                policy_id: "p2".into(),
+                control: Control::Device {
+                    name: "compliantDevice".into()
+                },
+                reason: Unmet::DeviceNotCompliant {
+                    device_state: DeviceState::Unmanaged
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn device_control_through_a_browser_is_unknown_and_through_an_app_is_yes() {
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["compliantDevice"]),
+        )];
+        let mut c = case(DeviceState::Compliant);
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Unknown {
+                path: "case.browser".into()
+            })
+        );
+        c.client_app_type = "mobileAppsAndDesktopClients".into();
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::Yes)
+        );
+        c.platform = "windowsPhone".into();
+        assert!(matches!(
+            eval_with(&p, &c, &EvaluateOptions::new()).can_be_met,
+            Some(CanBeMet::No {
+                reason: Unmet::UnsupportedPlatform { .. },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn join_type_twins() {
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["mfa", "domainJoinedDevice"]),
+        )];
+        let mut c = case(DeviceState::ManagedNotCompliant);
+        c.client_app_type = "mobileAppsAndDesktopClients".into();
+        assert!(matches!(
+            eval_with(&p, &c, &EvaluateOptions::new()).outcome,
+            Outcome::NotEvaluated { .. }
+        ));
+        c.join_type = Some("ServerAD".into());
+        let e = eval_with(&p, &c, &EvaluateOptions::new());
+        assert_eq!(e.outcome, Outcome::DeviceOnly);
+        assert_eq!(e.can_be_met, Some(CanBeMet::Yes));
+        c.join_type = Some("AzureAD".into());
+        assert_eq!(
+            eval_with(&p, &c, &EvaluateOptions::new()).outcome,
+            Outcome::MfaOnly
+        );
+        c.join_type = Some("somethingNew".into());
+        assert!(matches!(
+            eval_with(&p, &c, &EvaluateOptions::new()).outcome,
+            Outcome::NotEvaluated { .. }
+        ));
+    }
+
+    #[test]
+    fn join_type_decides_a_trust_type_filter() {
+        let p = policy(
+            "p1",
+            "enabled",
+            all(
+                json!({"devices": {"deviceFilter": {"mode": "include", "rule": "device.trustType -eq \"ServerAD\""}}}),
+            ),
+            grant("OR", &["mfa"]),
+        );
+        let r = |c: &SignInCase| {
+            applicability(
+                &p,
+                c,
+                &account(),
+                &StrengthCatalog::new(),
+                &EvaluateOptions::new(),
+            )
+        };
+        let mut c = case(DeviceState::ManagedNotCompliant);
+        assert_eq!(
+            r(&c).condition_path(),
+            Some("conditions.devices.deviceFilter.rule")
+        );
+        c.join_type = Some("ServerAD".into());
+        assert!(matches!(r(&c), PolicyResult::Applies { .. }));
+        c.join_type = Some("Workplace".into());
+        assert!(matches!(r(&c), PolicyResult::DoesNotApply(_)));
+        // A case that contradicts itself is not decided.
+        let mut attrs = DeviceAttributes::new();
+        attrs.insert("trustType".into(), Some("AzureAD".into()));
+        c.device_attributes = Some(attrs);
+        assert_eq!(
+            r(&c).condition_path(),
+            Some("conditions.devices.deviceFilter.rule")
+        );
+    }
+
+    #[test]
+    fn home_tenant_twins() {
+        let p = policy(
+            "p1",
+            "enabled",
+            all(json!({"users": {"includeGuestsOrExternalUsers": {
+                "guestOrExternalUserTypes": "b2bCollaborationGuest",
+                "externalTenants": {"membershipKind": "enumerated", "members": ["00000000-0000-0000-0000-000000000001"]}
+            }}})),
+            grant("OR", &["mfa"]),
+        );
+        let r = |acc: &Account| {
+            applicability(
+                &p,
+                &case(DeviceState::Unmanaged),
+                acc,
+                &StrengthCatalog::new(),
+                &EvaluateOptions::new(),
+            )
+        };
+        let mut guest = account();
+        guest.guest = true;
+        guest.guest_type = Some("b2bCollaborationGuest".into());
+        assert_eq!(
+            r(&guest).condition_path(),
+            Some("conditions.users.includeGuestsOrExternalUsers")
+        );
+        guest.home_tenant_id = Some("00000000-0000-0000-0000-000000000001".into());
+        assert!(matches!(r(&guest), PolicyResult::Applies { .. }));
+        guest.home_tenant_id = Some("00000000-0000-0000-0000-000000000002".into());
+        assert!(matches!(r(&guest), PolicyResult::DoesNotApply(_)));
+    }
+
+    #[test]
+    fn suite_map_twins() {
+        let r = |apps: Value, options: &EvaluateOptions| {
+            let p = policy(
+                "p1",
+                "enabled",
+                all(json!({"applications": apps})),
+                grant("OR", &["mfa"]),
+            );
+            applicability(
+                &p,
+                &case(DeviceState::Unmanaged),
+                &account(),
+                &StrengthCatalog::new(),
+                options,
+            )
+        };
+        let include = json!({"includeApplications": ["SuiteA"]});
+        let exclude = json!({"includeApplications": ["All"], "excludeApplications": ["SuiteA"]});
+        let none = EvaluateOptions::new();
+        let mut map = ApplicationSuites::new();
+        map.insert("SuiteA".into(), vec![APP.into()]);
+        let with = EvaluateOptions::new().with_suites(map);
+        let mut other_map = ApplicationSuites::new();
+        other_map.insert(
+            "SuiteA".into(),
+            vec!["00000000-0000-0000-0000-000000000081".into()],
+        );
+        let other = EvaluateOptions::new().with_suites(other_map);
+        assert_eq!(
+            r(include.clone(), &none).condition_path(),
+            Some("conditions.applications.includeApplications")
+        );
+        assert!(matches!(r(include.clone(), &with), PolicyResult::Applies { .. }));
+        assert!(matches!(r(include, &other), PolicyResult::DoesNotApply(_)));
+        assert_eq!(
+            r(exclude.clone(), &none).condition_path(),
+            Some("conditions.applications.excludeApplications")
+        );
+        assert!(matches!(r(exclude.clone(), &with), PolicyResult::DoesNotApply(_)));
+        assert!(matches!(r(exclude, &other), PolicyResult::Applies { .. }));
+    }
+
+    #[test]
+    fn custom_strength_twins() {
+        let strength = |id: &str| {
+            policy(
+                "p1",
+                "enabled",
+                all(json!({})),
+                json!({"operator": "OR", "authenticationStrength": {"id": id, "allowedCombinations": ["fido2"]}}),
+            )
+        };
+        let c = case(DeviceState::Unmanaged);
+        let custom = eval_with(
+            &[strength("00000000-0000-0000-0000-000000000090")],
+            &c,
+            &EvaluateOptions::new(),
+        );
+        assert_eq!(custom.outcome, Outcome::MfaOnly);
+        assert_eq!(
+            custom.can_be_met,
+            Some(CanBeMet::Unknown {
+                path: "account.authenticationMethods".into()
+            })
+        );
+        let built_in = eval_with(
+            &[strength(BUILT_IN_MULTIFACTOR_STRENGTH)],
+            &c,
+            &EvaluateOptions::new(),
+        );
+        assert_eq!(built_in.can_be_met, Some(CanBeMet::Yes));
     }
 }
