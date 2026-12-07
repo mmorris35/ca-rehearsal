@@ -1,0 +1,43 @@
+{
+  "_source": "How the command-line tool signs in. defaultClient: the Microsoft public client the tool signs in with when --client-id is not given. permissions: the delegated, read-only Microsoft Graph permissions it asks for, each with the reads (keys of snapshot.json; a key ending in ':' is a prefix followed by a group id) that the docs name it for. See docs/p5b-notes.md.",
+  "defaultClient": {
+    "name": "Microsoft Graph Command Line Tools",
+    "clientId": "14d82eec-204b-4c2f-b7e8-296a70dab67e"
+  },
+  "permissions": [
+    {
+      "permission": "Policy.Read.All",
+      "reads": [
+        "policies",
+        "namedLocations",
+        "authenticationStrengthPolicies"
+      ],
+      "why": "Conditional Access policies, named locations and authentication strengths"
+    },
+    {
+      "permission": "User.Read.All",
+      "reads": [
+        "users"
+      ],
+      "why": "users: id, display name, sign-in name, userType, externalUserState and accountEnabled (the last three are not in the basic profile)"
+    },
+    {
+      "permission": "GroupMember.Read.All",
+      "reads": [
+        "group:",
+        "groupTransitiveMembers:",
+        "groupMembers:"
+      ],
+      "why": "the name and the transitive and direct members of every group a policy names"
+    },
+    {
+      "permission": "RoleManagement.Read.Directory",
+      "reads": [
+        "roleDefinitions",
+        "roleAssignmentScheduleInstances",
+        "roleEligibilityScheduleInstances"
+      ],
+      "why": "role names, and active and eligible directory role assignments"
+    }
+  ]
+}

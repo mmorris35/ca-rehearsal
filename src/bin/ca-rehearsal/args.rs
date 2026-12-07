@@ -1,5 +1,6 @@
 //! The command line.
 
+use crate::auth;
 use crate::clouds;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -8,32 +9,47 @@ pub const USAGE: &str = "\
 ca-rehearsal: read-only Conditional Access coverage report
 
 Usage:
-  ca-rehearsal coverage --out <folder> --client-id <id> [--tenant <tenant>] [--cloud <cloud>]
-                        [--browser] [--exceptions <file>] [--force]
+  ca-rehearsal coverage --out <folder> [--tenant <tenant>] [--cloud <cloud>] [--device-code]
+                        [--client-id <id>] [--exceptions <file>] [--force]
   ca-rehearsal replay <snapshot-folder> --out <folder> [--exceptions <file>] [--force]
   ca-rehearsal --help
 
-coverage   signs in as you (device code flow, or --browser), reads the tenant from Microsoft
-           Graph with read-only delegated permissions, and writes the report to <folder>.
+coverage   signs you in with your own account (a browser on this computer, or --device-code),
+           reads the tenant from Microsoft Graph with read-only delegated permissions, and
+           writes the report to <folder>. No app registration is needed.
 replay     re-runs the analysis from the snapshot.json in <snapshot-folder>, with no network.
 
---client-id   the application (client) id of your public client app registration (required).
---tenant      your tenant id or domain name (default: organizations).
---cloud       worldwide (default), usGovernmentL4, usGovernmentL5 or china (data/clouds.json).
---browser     sign in with a browser on this computer instead of the device code flow.
---exceptions  a file of object ids you mark as intended exceptions, one per line (# comments).
---force       write into an existing folder that is not empty.
+--tenant       your tenant id or domain name (default: organizations).
+--cloud        worldwide (default), usGovernmentL4, usGovernmentL5 or china (data/clouds.json).
+--device-code  sign in with the device code flow instead of a browser on this computer.
+--browser      no effect: the browser is the default (kept for older scripts).
+--client-id    sign in with your own public client app registration instead of Microsoft's
+               Microsoft Graph Command Line Tools (for organizations that block it).
+--exceptions   a file of object ids you mark as intended exceptions, one per line (# comments).
+--force        write into an existing folder that is not empty.
 
 The output folder holds every user's sign-in name and group memberships: treat it as sensitive
 directory data.";
 
+/// The usage text with the permissions the tool asks for (from `data/sign_in.json`).
+pub fn usage() -> String {
+    let mut s = String::from(USAGE);
+    s.push_str("\n\nPermissions asked for (delegated, read-only):");
+    for p in auth::permissions() {
+        s.push_str(&format!("\n  {}: {}", p.permission, p.why));
+    }
+    s
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveArgs {
     pub out: PathBuf,
-    pub client_id: String,
+    /// `None`: Microsoft's default client.
+    pub client_id: Option<String>,
     pub tenant: String,
     pub cloud: String,
-    pub browser: bool,
+    /// Sign in with the device code flow (only with `--device-code`).
+    pub device_code: bool,
     pub exceptions: Option<PathBuf>,
     pub force: bool,
 }
@@ -130,17 +146,14 @@ fn live(args: &[String]) -> Result<Command, String> {
             "--cloud",
             "--exceptions",
         ],
-        &["--browser", "--force"],
+        &["--browser", "--device-code", "--force"],
     )?;
     if let Some(extra) = p.positional.first() {
         return Err(format!("unexpected argument {extra}"));
     }
     let out = p.values.remove("--out").ok_or("--out is required")?;
-    let client_id = p.values.remove("--client-id").ok_or(
-        "--client-id is required: the application (client) id of your public client app \
-         registration (see the README, section Command line)",
-    )?;
-    if !is_guid(&client_id) {
+    let client_id = p.values.remove("--client-id");
+    if client_id.as_deref().is_some_and(|id| !is_guid(id)) {
         return Err("--client-id must be an application (client) id (a GUID)".into());
     }
     let tenant = p
@@ -164,7 +177,8 @@ fn live(args: &[String]) -> Result<Command, String> {
         client_id,
         tenant,
         cloud,
-        browser: p.flags.contains("--browser"),
+        // `--browser` is accepted and has no effect: the browser is the default.
+        device_code: p.flags.contains("--device-code"),
         exceptions: p.values.remove("--exceptions").map(PathBuf::from),
         force: p.flags.contains("--force"),
     }))

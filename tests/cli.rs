@@ -1,6 +1,6 @@
 //! The command-line binary itself, run as a process: replay of the committed synthetic snapshot
-//! (no network), the refusal of a folder that is not empty, and the usage error without a client
-//! id. The live path is tested inside the binary with recorded pages (src/bin/ca-rehearsal/tests.rs).
+//! (no network), the refusal of a folder that is not empty, the usage error for a bad client id,
+//! and the help text. The live path is tested inside the binary with recorded pages (src/bin/ca-rehearsal/tests.rs).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -73,14 +73,33 @@ fn replay_refuses_a_folder_that_is_not_empty() {
 }
 
 #[test]
-fn coverage_without_a_client_id_is_a_usage_error() {
-    let out = temp_dir("noclient");
+fn coverage_with_a_bad_client_id_is_a_usage_error() {
+    let out = temp_dir("badclient");
     let o = bin()
         .args(["coverage", "--out"])
         .arg(&out)
+        .args(["--client-id", "not-a-guid"])
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
-    assert!(text(&o.stderr).contains("--client-id is required"));
+    assert!(text(&o.stderr).contains("--client-id must be an application (client) id"));
     assert!(!out.exists(), "nothing is created on a usage error");
+}
+
+#[test]
+fn help_names_the_permissions_and_the_default_flow() {
+    let o = bin().arg("--help").output().unwrap();
+    assert!(o.status.success());
+    let help = text(&o.stdout);
+    for p in [
+        "Policy.Read.All",
+        "User.Read.All",
+        "GroupMember.Read.All",
+        "RoleManagement.Read.Directory",
+    ] {
+        assert!(help.contains(p), "{p}");
+    }
+    assert!(!help.contains("Directory.Read.All"));
+    assert!(help.contains("--device-code"));
+    assert!(help.contains("No app registration is needed"));
 }
