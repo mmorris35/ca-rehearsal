@@ -38,7 +38,10 @@ pub struct AuthenticationStrengthPolicy {
 
 /// The strengths known to the caller, by id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(from = "Vec<AuthenticationStrengthPolicy>", into = "Vec<AuthenticationStrengthPolicy>")]
+#[serde(
+    from = "Vec<AuthenticationStrengthPolicy>",
+    into = "Vec<AuthenticationStrengthPolicy>"
+)]
 pub struct StrengthCatalog {
     strengths: BTreeMap<String, Vec<String>>,
 }
@@ -186,8 +189,14 @@ mod tests {
     fn catalog_wins_over_inline_and_unresolvable_is_unknown() {
         let mut cat = StrengthCatalog::new();
         cat.insert("00000000-0000-0000-0000-000000000005", vec!["sms".into()]);
-        let s = strength(Some("00000000-0000-0000-0000-000000000005"), Some(&["fido2"]));
-        assert!(matches!(resolve(&s, &cat), StrengthStatus::NotMultifactor { .. }));
+        let s = strength(
+            Some("00000000-0000-0000-0000-000000000005"),
+            Some(&["fido2"]),
+        );
+        assert!(matches!(
+            resolve(&s, &cat),
+            StrengthStatus::NotMultifactor { .. }
+        ));
         let missing = strength(Some("00000000-0000-0000-0000-000000000006"), None);
         assert_eq!(resolve(&missing, &cat), StrengthStatus::Unknown);
         let empty = strength(Some("00000000-0000-0000-0000-000000000006"), Some(&[]));

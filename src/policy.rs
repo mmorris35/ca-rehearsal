@@ -339,21 +339,62 @@ mod tests {
         .unwrap();
         assert!(p.extra.contains_key("futureTop"));
         assert!(p.conditions.extra.contains_key("fooConditions"));
-        assert!(p.conditions.users.as_ref().unwrap().extra.contains_key("fooUsers"));
-        assert!(p.conditions.applications.as_ref().unwrap().extra.contains_key("fooApps"));
-        let filter = p.conditions.devices.as_ref().unwrap().device_filter.as_ref().unwrap();
+        assert!(p
+            .conditions
+            .users
+            .as_ref()
+            .unwrap()
+            .extra
+            .contains_key("fooUsers"));
+        assert!(p
+            .conditions
+            .applications
+            .as_ref()
+            .unwrap()
+            .extra
+            .contains_key("fooApps"));
+        let filter = p
+            .conditions
+            .devices
+            .as_ref()
+            .unwrap()
+            .device_filter
+            .as_ref()
+            .unwrap();
         assert!(filter.extra.contains_key("fooFilter"));
-        assert!(p.grant_controls.as_ref().unwrap().extra.contains_key("fooGrant"));
-        assert!(p.session_controls.as_ref().unwrap().extra.contains_key("fooSession"));
+        assert!(p
+            .grant_controls
+            .as_ref()
+            .unwrap()
+            .extra
+            .contains_key("fooGrant"));
+        assert!(p
+            .session_controls
+            .as_ref()
+            .unwrap()
+            .extra
+            .contains_key("fooSession"));
     }
 
     #[test]
     fn set_means_present_and_not_empty() {
         // Twins: each empty form is unset, each non-empty form is set.
-        for v in [json!(null), json!([]), json!({}), json!(""), json!({"@odata.type": "x"})] {
+        for v in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!({"@odata.type": "x"}),
+        ] {
             assert!(!is_set(&v), "{v}");
         }
-        for v in [json!(["x"]), json!({"a": 1}), json!("x"), json!(false), json!(0)] {
+        for v in [
+            json!(["x"]),
+            json!({"a": 1}),
+            json!("x"),
+            json!(false),
+            json!(0),
+        ] {
             assert!(is_set(&v), "{v}");
         }
     }

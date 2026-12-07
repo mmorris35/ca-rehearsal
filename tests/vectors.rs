@@ -44,7 +44,9 @@ struct SignInVector {
 }
 
 fn files(kind: &str) -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors").join(kind);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("vectors")
+        .join(kind);
     let mut out: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|e| e.unwrap().path())
@@ -84,7 +86,11 @@ fn policy_vectors() {
     for path in files("policy") {
         let v: PolicyVector = serde_json::from_str(&read(&path))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert!(names.insert(v.name.clone()), "duplicate vector name {}", v.name);
+        assert!(
+            names.insert(v.name.clone()),
+            "duplicate vector name {}",
+            v.name
+        );
         let policy = parse_policy(&v.policy, &v.name);
         let catalog = StrengthCatalog::from(v.strengths);
         let got = requires_mfa_on_every_sign_in(&policy, &catalog);
@@ -95,7 +101,11 @@ fn policy_vectors() {
             ));
         }
     }
-    assert!(failures.is_empty(), "policy vectors failed:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "policy vectors failed:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -105,8 +115,16 @@ fn signin_vectors() {
     for path in files("signin") {
         let v: SignInVector = serde_json::from_str(&read(&path))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert!(names.insert(v.name.clone()), "duplicate vector name {}", v.name);
-        let policies: Vec<Policy> = v.policies.iter().map(|p| parse_policy(p, &v.name)).collect();
+        assert!(
+            names.insert(v.name.clone()),
+            "duplicate vector name {}",
+            v.name
+        );
+        let policies: Vec<Policy> = v
+            .policies
+            .iter()
+            .map(|p| parse_policy(p, &v.name))
+            .collect();
         let catalog = StrengthCatalog::from(v.strengths);
         let got = evaluate(&policies, &v.case, &v.account, &catalog);
         if got.outcome != v.expected.outcome {
@@ -136,7 +154,11 @@ fn signin_vectors() {
             }
         }
     }
-    assert!(failures.is_empty(), "sign-in vectors failed:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "sign-in vectors failed:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// Every evaluated member in data/evaluated_conditions.json is set in at least one vector.
@@ -159,5 +181,8 @@ fn every_evaluated_member_has_a_vector() {
         .iter()
         .filter(|m| !seen.contains(*m))
         .collect();
-    assert!(missing.is_empty(), "evaluated members without a vector: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "evaluated members without a vector: {missing:?}"
+    );
 }

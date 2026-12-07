@@ -332,22 +332,43 @@ mod tests {
     #[test]
     fn equals_twins() {
         let a = attrs(&[("trustType", Some("ServerAD"))]);
-        assert_eq!(rule_matches("device.trustType -eq \"ServerAD\"", Some(&a), false), Some(true));
-        assert_eq!(rule_matches("device.trustType -eq \"AzureAD\"", Some(&a), false), Some(false));
-        assert_eq!(rule_matches("device.trustType -ne \"AzureAD\"", Some(&a), false), Some(true));
+        assert_eq!(
+            rule_matches("device.trustType -eq \"ServerAD\"", Some(&a), false),
+            Some(true)
+        );
+        assert_eq!(
+            rule_matches("device.trustType -eq \"AzureAD\"", Some(&a), false),
+            Some(false)
+        );
+        assert_eq!(
+            rule_matches("device.trustType -ne \"AzureAD\"", Some(&a), false),
+            Some(true)
+        );
     }
 
     #[test]
     fn unknown_inputs_are_none() {
         let a = attrs(&[("trustType", Some("ServerAD"))]);
         // attribute not given
-        assert_eq!(rule_matches("device.model -eq \"x\"", Some(&a), false), None);
+        assert_eq!(
+            rule_matches("device.model -eq \"x\"", Some(&a), false),
+            None
+        );
         // no attributes at all
-        assert_eq!(rule_matches("device.trustType -eq \"ServerAD\"", None, false), None);
+        assert_eq!(
+            rule_matches("device.trustType -eq \"ServerAD\"", None, false),
+            None
+        );
         // unsupported operator
-        assert_eq!(rule_matches("device.trustType -match \"Server.*\"", Some(&a), false), None);
+        assert_eq!(
+            rule_matches("device.trustType -match \"Server.*\"", Some(&a), false),
+            None
+        );
         // result depends on letter case
-        assert_eq!(rule_matches("device.trustType -eq \"serverad\"", Some(&a), false), None);
+        assert_eq!(
+            rule_matches("device.trustType -eq \"serverad\"", Some(&a), false),
+            None
+        );
         // parse error
         assert_eq!(rule_matches("device.trustType -eq", Some(&a), false), None);
     }
@@ -355,26 +376,70 @@ mod tests {
     #[test]
     fn null_attribute_twins() {
         let a = attrs(&[("extensionAttribute1", None)]);
-        assert_eq!(rule_matches("device.extensionAttribute1 -eq \"SAW\"", Some(&a), true), Some(false));
-        assert_eq!(rule_matches("device.extensionAttribute1 -ne \"SAW\"", Some(&a), true), Some(true));
-        assert_eq!(rule_matches("device.extensionAttribute1 -ne \"SAW\"", Some(&a), false), None);
+        assert_eq!(
+            rule_matches("device.extensionAttribute1 -eq \"SAW\"", Some(&a), true),
+            Some(false)
+        );
+        assert_eq!(
+            rule_matches("device.extensionAttribute1 -ne \"SAW\"", Some(&a), true),
+            Some(true)
+        );
+        assert_eq!(
+            rule_matches("device.extensionAttribute1 -ne \"SAW\"", Some(&a), false),
+            None
+        );
     }
 
     #[test]
     fn and_or_and_lists() {
-        let a = attrs(&[("trustType", Some("AzureAD")), ("isCompliant", Some("True"))]);
+        let a = attrs(&[
+            ("trustType", Some("AzureAD")),
+            ("isCompliant", Some("True")),
+        ]);
         assert_eq!(
-            rule_matches("(device.trustType -eq \"ServerAD\") -or (device.isCompliant -eq \"True\")", Some(&a), false),
+            rule_matches(
+                "(device.trustType -eq \"ServerAD\") -or (device.isCompliant -eq \"True\")",
+                Some(&a),
+                false
+            ),
             Some(true)
         );
         assert_eq!(
-            rule_matches("device.trustType -eq \"ServerAD\" -and device.isCompliant -eq \"True\"", Some(&a), false),
+            rule_matches(
+                "device.trustType -eq \"ServerAD\" -and device.isCompliant -eq \"True\"",
+                Some(&a),
+                false
+            ),
             Some(false)
         );
-        assert_eq!(rule_matches("device.trustType -in [\"AzureAD\", \"ServerAD\"]", Some(&a), false), Some(true));
-        assert_eq!(rule_matches("device.trustType -notIn [\"AzureAD\"]", Some(&a), false), Some(false));
+        assert_eq!(
+            rule_matches(
+                "device.trustType -in [\"AzureAD\", \"ServerAD\"]",
+                Some(&a),
+                false
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            rule_matches("device.trustType -notIn [\"AzureAD\"]", Some(&a), false),
+            Some(false)
+        );
         // Unknown in an OR that is already true is still true; in an AND that is already false, false.
-        assert_eq!(rule_matches("device.isCompliant -eq \"True\" -or device.model -eq \"x\"", Some(&a), false), Some(true));
-        assert_eq!(rule_matches("device.isCompliant -eq \"False\" -and device.model -eq \"x\"", Some(&a), false), Some(false));
+        assert_eq!(
+            rule_matches(
+                "device.isCompliant -eq \"True\" -or device.model -eq \"x\"",
+                Some(&a),
+                false
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            rule_matches(
+                "device.isCompliant -eq \"False\" -and device.model -eq \"x\"",
+                Some(&a),
+                false
+            ),
+            Some(false)
+        );
     }
 }

@@ -460,7 +460,11 @@ fn is_guid(s: &str) -> bool {
 
 fn applications(policy: &Policy, case: &SignInCase) -> Step {
     let default_apps = Default::default();
-    let a = policy.conditions.applications.as_ref().unwrap_or(&default_apps);
+    let a = policy
+        .conditions
+        .applications
+        .as_ref()
+        .unwrap_or(&default_apps);
     let app = case.application.as_str();
     // doc: /microsoftdocs/entra-docs | user actions register security information register or join devices Conditional Access target resources | a policy targets applications, user actions or authentication context; a user-action policy applies when the user performs that action
     if list_set(&a.include_user_actions) {
@@ -522,12 +526,13 @@ fn applications(policy: &Policy, case: &SignInCase) -> Step {
 fn client_app_types(policy: &Policy, case: &SignInCase) -> Step {
     let types = &policy.conditions.client_app_types;
     // doc: /microsoftdocs/entra-docs | client apps condition browser mobile apps and desktop clients Exchange ActiveSync other clients legacy authentication default configured | by default a policy applies to all client app types even if the condition is not configured
-    if !list_set(types) || contains_ci(types, "all") || contains_ci(types, &case.client_app_type)
-    {
+    if !list_set(types) || contains_ci(types, "all") || contains_ci(types, &case.client_app_type) {
         return Step::Pass;
     }
     // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessConditionSet resource type properties | easSupported and the deprecated easUnsupported are subsets of exchangeActiveSync by platform support, which a case does not carry
-    if case.client_app_type.eq_ignore_ascii_case("exchangeActiveSync")
+    if case
+        .client_app_type
+        .eq_ignore_ascii_case("exchangeActiveSync")
         && (contains_ci(types, "easSupported") || contains_ci(types, "easUnsupported"))
     {
         return Step::Unknown("conditions.clientAppTypes".into());
@@ -964,7 +969,10 @@ impl fmt::Display for NotApplying {
                 condition,
                 policy_value,
                 case_value,
-            } => write!(f, "{condition} is {policy_value}, the case has {case_value}"),
+            } => write!(
+                f,
+                "{condition} is {policy_value}, the case has {case_value}"
+            ),
         }
     }
 }
@@ -1048,21 +1056,42 @@ mod tests {
 
     #[test]
     fn or_grant_takes_the_weakest_alternative_the_case_meets() {
-        let p = [policy("p1", "enabled", all(json!({})), grant("OR", &["mfa", "compliantDevice"]))];
-        assert_eq!(outcome(&p, &case(DeviceState::Compliant)), Outcome::DeviceOnly);
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["mfa", "compliantDevice"]),
+        )];
+        assert_eq!(
+            outcome(&p, &case(DeviceState::Compliant)),
+            Outcome::DeviceOnly
+        );
         assert_eq!(outcome(&p, &case(DeviceState::Unmanaged)), Outcome::MfaOnly);
     }
 
     #[test]
     fn and_grant_needs_both() {
-        let p = [policy("p1", "enabled", all(json!({})), grant("AND", &["mfa", "compliantDevice"]))];
-        assert_eq!(outcome(&p, &case(DeviceState::Compliant)), Outcome::MfaPlusDevice);
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("AND", &["mfa", "compliantDevice"]),
+        )];
+        assert_eq!(
+            outcome(&p, &case(DeviceState::Compliant)),
+            Outcome::MfaPlusDevice
+        );
     }
 
     #[test]
     fn combination_is_minimal_across_policies() {
         let p = [
-            policy("p1", "enabled", all(json!({})), grant("OR", &["mfa", "compliantDevice"])),
+            policy(
+                "p1",
+                "enabled",
+                all(json!({})),
+                grant("OR", &["mfa", "compliantDevice"]),
+            ),
             policy("p2", "enabled", all(json!({})), grant("OR", &["mfa"])),
         ];
         assert_eq!(outcome(&p, &case(DeviceState::Compliant)), Outcome::MfaOnly);
@@ -1074,43 +1103,87 @@ mod tests {
         let p = [policy("p1", "enabled", all(json!({})), t)];
         assert_eq!(
             outcome(&p, &case(DeviceState::Compliant)),
-            Outcome::NotEvaluated { policy_id: "p1".into(), condition: "grantControls.termsOfUse".into() }
+            Outcome::NotEvaluated {
+                policy_id: "p1".into(),
+                condition: "grantControls.termsOfUse".into()
+            }
         );
-        let a = [policy("p1", "enabled", all(json!({})), grant("OR", &["mfa", "approvedApplication"]))];
+        let a = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["mfa", "approvedApplication"]),
+        )];
         assert_eq!(
             outcome(&a, &case(DeviceState::Compliant)),
-            Outcome::NotEvaluated { policy_id: "p1".into(), condition: "grantControls.builtInControls".into() }
+            Outcome::NotEvaluated {
+                policy_id: "p1".into(),
+                condition: "grantControls.builtInControls".into()
+            }
         );
     }
 
     #[test]
     fn joined_device_twins() {
-        let p = [policy("p1", "enabled", all(json!({})), grant("OR", &["mfa", "domainJoinedDevice"]))];
+        let p = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["mfa", "domainJoinedDevice"]),
+        )];
         assert_eq!(outcome(&p, &case(DeviceState::Unmanaged)), Outcome::MfaOnly);
-        assert!(matches!(outcome(&p, &case(DeviceState::Compliant)), Outcome::NotEvaluated { .. }));
+        assert!(matches!(
+            outcome(&p, &case(DeviceState::Compliant)),
+            Outcome::NotEvaluated { .. }
+        ));
     }
 
     #[test]
     fn block_wins_and_report_only_never_counts() {
         let p = [
             policy("p1", "enabled", all(json!({})), grant("OR", &["mfa"])),
-            policy("p2", "enabledForReportingButNotEnforced", all(json!({})), grant("OR", &["block"])),
+            policy(
+                "p2",
+                "enabledForReportingButNotEnforced",
+                all(json!({})),
+                grant("OR", &["block"]),
+            ),
             policy("p3", "disabled", all(json!({})), grant("OR", &["block"])),
         ];
-        let e = evaluate(&p, &case(DeviceState::Unmanaged), &account(), &StrengthCatalog::new());
+        let e = evaluate(
+            &p,
+            &case(DeviceState::Unmanaged),
+            &account(),
+            &StrengthCatalog::new(),
+        );
         assert_eq!(e.outcome, Outcome::MfaOnly);
         assert_eq!(e.report_only.len(), 1);
         assert_eq!(e.disabled, vec!["p3".to_string()]);
-        let b = [policy("p1", "enabled", all(json!({})), grant("OR", &["block"]))];
+        let b = [policy(
+            "p1",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["block"]),
+        )];
         assert_eq!(outcome(&b, &case(DeviceState::Unmanaged)), Outcome::Blocked);
     }
 
     #[test]
     fn trace_is_sorted_by_id_and_order_does_not_matter() {
         let a = policy("b", "enabled", all(json!({})), grant("OR", &["mfa"]));
-        let b = policy("a", "enabled", all(json!({})), grant("OR", &["compliantDevice"]));
+        let b = policy(
+            "a",
+            "enabled",
+            all(json!({})),
+            grant("OR", &["compliantDevice"]),
+        );
         let c = case(DeviceState::Compliant);
-        let e1 = evaluate(&[a.clone(), b.clone()], &c, &account(), &StrengthCatalog::new());
+        let e1 = evaluate(
+            &[a.clone(), b.clone()],
+            &c,
+            &account(),
+            &StrengthCatalog::new(),
+        );
         let e2 = evaluate(&[b, a], &c, &account(), &StrengthCatalog::new());
         assert_eq!(e1, e2);
         assert_eq!(e1.policies[0].id, "a");
@@ -1119,10 +1192,20 @@ mod tests {
 
     #[test]
     fn risk_twins() {
-        let p = policy("p1", "enabled", all(json!({"signInRiskLevels": ["high"]})), grant("OR", &["mfa"]));
+        let p = policy(
+            "p1",
+            "enabled",
+            all(json!({"signInRiskLevels": ["high"]})),
+            grant("OR", &["mfa"]),
+        );
         let mut c = case(DeviceState::Unmanaged);
         let r = |c: &SignInCase| applicability(&p, c, &account(), &StrengthCatalog::new());
-        assert_eq!(r(&c), PolicyResult::NotEvaluated { condition: "conditions.signInRiskLevels".into() });
+        assert_eq!(
+            r(&c),
+            PolicyResult::NotEvaluated {
+                condition: "conditions.signInRiskLevels".into()
+            }
+        );
         c.sign_in_risk = Some("high".into());
         assert!(matches!(r(&c), PolicyResult::Applies { .. }));
         c.sign_in_risk = Some("low".into());
@@ -1142,11 +1225,23 @@ mod tests {
         let p = policy(
             "p1",
             "enabled",
-            all(json!({"signInRiskLevels": ["high"], "applications": {"includeApplications": ["All"], "excludeApplications": [APP]}})),
+            all(
+                json!({"signInRiskLevels": ["high"], "applications": {"includeApplications": ["All"], "excludeApplications": [APP]}}),
+            ),
             grant("OR", &["mfa"]),
         );
-        let r = applicability(&p, &case(DeviceState::Unmanaged), &account(), &StrengthCatalog::new());
-        assert_eq!(r, PolicyResult::NotEvaluated { condition: "conditions.signInRiskLevels".into() });
+        let r = applicability(
+            &p,
+            &case(DeviceState::Unmanaged),
+            &account(),
+            &StrengthCatalog::new(),
+        );
+        assert_eq!(
+            r,
+            PolicyResult::NotEvaluated {
+                condition: "conditions.signInRiskLevels".into()
+            }
+        );
     }
 
     #[test]
@@ -1155,41 +1250,96 @@ mod tests {
         acc.groups = vec!["00000000-0000-0000-0000-000000000060".into()];
         acc.roles = vec!["00000000-0000-0000-0000-000000000070".into()];
         let r = |users: Value, acc: &Account| {
-            let p = policy("p1", "enabled", all(json!({"users": users})), grant("OR", &["mfa"]));
-            applicability(&p, &case(DeviceState::Unmanaged), acc, &StrengthCatalog::new())
+            let p = policy(
+                "p1",
+                "enabled",
+                all(json!({"users": users})),
+                grant("OR", &["mfa"]),
+            );
+            applicability(
+                &p,
+                &case(DeviceState::Unmanaged),
+                acc,
+                &StrengthCatalog::new(),
+            )
         };
         assert_eq!(
-            r(json!({"includeUsers": ["All"], "excludeGroups": ["00000000-0000-0000-0000-000000000060"]}), &acc),
-            PolicyResult::DoesNotApply(NotApplying::Exclusion { kind: ExclusionKind::Group, id: "00000000-0000-0000-0000-000000000060".into() })
+            r(
+                json!({"includeUsers": ["All"], "excludeGroups": ["00000000-0000-0000-0000-000000000060"]}),
+                &acc
+            ),
+            PolicyResult::DoesNotApply(NotApplying::Exclusion {
+                kind: ExclusionKind::Group,
+                id: "00000000-0000-0000-0000-000000000060".into()
+            })
         );
         assert!(matches!(
-            r(json!({"includeRoles": ["00000000-0000-0000-0000-000000000070"]}), &acc),
-            PolicyResult::Applies { via: Via::Role { .. }, .. }
+            r(
+                json!({"includeRoles": ["00000000-0000-0000-0000-000000000070"]}),
+                &acc
+            ),
+            PolicyResult::Applies {
+                via: Via::Role { .. },
+                ..
+            }
         ));
         assert!(matches!(
-            r(json!({"includeRoles": ["00000000-0000-0000-0000-000000000071"]}), &acc),
+            r(
+                json!({"includeRoles": ["00000000-0000-0000-0000-000000000071"]}),
+                &acc
+            ),
             PolicyResult::DoesNotApply(NotApplying::Condition { .. })
         ));
         let mut guest = account();
         guest.guest = true;
         let sel = json!({"includeUsers": ["All"], "excludeGuestsOrExternalUsers": {"guestOrExternalUserTypes": "internalGuest,b2bCollaborationGuest"}});
-        assert_eq!(r(sel.clone(), &guest), PolicyResult::NotEvaluated { condition: "conditions.users.excludeGuestsOrExternalUsers".into() });
+        assert_eq!(
+            r(sel.clone(), &guest),
+            PolicyResult::NotEvaluated {
+                condition: "conditions.users.excludeGuestsOrExternalUsers".into()
+            }
+        );
         guest.guest_type = Some("b2bCollaborationGuest".into());
         assert_eq!(
             r(sel.clone(), &guest),
-            PolicyResult::DoesNotApply(NotApplying::Exclusion { kind: ExclusionKind::GuestType, id: "b2bCollaborationGuest".into() })
+            PolicyResult::DoesNotApply(NotApplying::Exclusion {
+                kind: ExclusionKind::GuestType,
+                id: "b2bCollaborationGuest".into()
+            })
         );
         guest.guest_type = Some("b2bDirectConnectUser".into());
-        assert!(matches!(r(sel, &guest), PolicyResult::Applies { via: Via::AllUsers, .. }));
+        assert!(matches!(
+            r(sel, &guest),
+            PolicyResult::Applies {
+                via: Via::AllUsers,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn location_twins() {
-        let p = policy("p1", "enabled", all(json!({"locations": {"includeLocations": ["All"], "excludeLocations": [COMPLIANT_NETWORK_LOCATION_ID]}})), grant("OR", &["block"]));
+        let p = policy(
+            "p1",
+            "enabled",
+            all(
+                json!({"locations": {"includeLocations": ["All"], "excludeLocations": [COMPLIANT_NETWORK_LOCATION_ID]}}),
+            ),
+            grant("OR", &["block"]),
+        );
         let mut c = case(DeviceState::Unmanaged);
-        assert_eq!(outcome(std::slice::from_ref(&p), &c), Outcome::NotEvaluated { policy_id: "p1".into(), condition: "conditions.locations.excludeLocations".into() });
+        assert_eq!(
+            outcome(std::slice::from_ref(&p), &c),
+            Outcome::NotEvaluated {
+                policy_id: "p1".into(),
+                condition: "conditions.locations.excludeLocations".into()
+            }
+        );
         c.compliant_network = Some(true);
-        assert_eq!(outcome(std::slice::from_ref(&p), &c), Outcome::NothingRequired);
+        assert_eq!(
+            outcome(std::slice::from_ref(&p), &c),
+            Outcome::NothingRequired
+        );
         c.compliant_network = Some(false);
         assert_eq!(outcome(std::slice::from_ref(&p), &c), Outcome::Blocked);
     }
@@ -1197,15 +1347,43 @@ mod tests {
     #[test]
     fn application_twins() {
         let r = |apps: Value, app: &str| {
-            let p = policy("p1", "enabled", all(json!({"applications": apps})), grant("OR", &["mfa"]));
+            let p = policy(
+                "p1",
+                "enabled",
+                all(json!({"applications": apps})),
+                grant("OR", &["mfa"]),
+            );
             let mut c = case(DeviceState::Unmanaged);
             c.application = app.into();
             applicability(&p, &c, &account(), &StrengthCatalog::new())
         };
-        assert!(matches!(r(json!({"includeApplications": [APP]}), APP), PolicyResult::Applies { .. }));
-        assert!(matches!(r(json!({"includeApplications": ["00000000-0000-0000-0000-000000000081"]}), APP), PolicyResult::DoesNotApply(_)));
-        assert_eq!(r(json!({"includeApplications": ["Office365"]}), APP), PolicyResult::NotEvaluated { condition: "conditions.applications.includeApplications".into() });
-        assert!(matches!(r(json!({"includeApplications": ["All"], "excludeApplications": [APP]}), "All"), PolicyResult::DoesNotApply(_)));
-        assert!(matches!(r(json!({"includeApplications": ["All"]}), "All"), PolicyResult::Applies { .. }));
+        assert!(matches!(
+            r(json!({"includeApplications": [APP]}), APP),
+            PolicyResult::Applies { .. }
+        ));
+        assert!(matches!(
+            r(
+                json!({"includeApplications": ["00000000-0000-0000-0000-000000000081"]}),
+                APP
+            ),
+            PolicyResult::DoesNotApply(_)
+        ));
+        assert_eq!(
+            r(json!({"includeApplications": ["Office365"]}), APP),
+            PolicyResult::NotEvaluated {
+                condition: "conditions.applications.includeApplications".into()
+            }
+        );
+        assert!(matches!(
+            r(
+                json!({"includeApplications": ["All"], "excludeApplications": [APP]}),
+                "All"
+            ),
+            PolicyResult::DoesNotApply(_)
+        ));
+        assert!(matches!(
+            r(json!({"includeApplications": ["All"]}), "All"),
+            PolicyResult::Applies { .. }
+        ));
     }
 }

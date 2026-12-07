@@ -103,13 +103,18 @@ mod tests {
     #[test]
     fn the_data_list_parses_and_is_not_empty() {
         assert!(evaluated_members().len() > 10);
-        assert!(evaluated_members().iter().all(|m| m.starts_with("conditions.")));
+        assert!(evaluated_members()
+            .iter()
+            .all(|m| m.starts_with("conditions.")));
     }
 
     #[test]
     fn unknown_condition_member_is_named_and_empty_one_is_not() {
         let set = policy(json!({"conditions": {"fooConditions": ["x"]}}));
-        assert_eq!(unevaluated_member(&set).as_deref(), Some("conditions.fooConditions"));
+        assert_eq!(
+            unevaluated_member(&set).as_deref(),
+            Some("conditions.fooConditions")
+        );
         let empty = policy(json!({"conditions": {"fooConditions": [], "barConditions": null}}));
         assert_eq!(unevaluated_member(&empty), None);
     }
@@ -117,7 +122,10 @@ mod tests {
     #[test]
     fn modelled_but_unlisted_member_is_named() {
         let set = policy(json!({"conditions": {"insiderRiskLevels": "elevated"}}));
-        assert_eq!(unevaluated_member(&set).as_deref(), Some("conditions.insiderRiskLevels"));
+        assert_eq!(
+            unevaluated_member(&set).as_deref(),
+            Some("conditions.insiderRiskLevels")
+        );
         let unset = policy(json!({"conditions": {"insiderRiskLevels": null}}));
         assert_eq!(unevaluated_member(&unset), None);
     }
@@ -139,9 +147,15 @@ mod tests {
 
     #[test]
     fn nested_unknown_members_are_named() {
-        let users = policy(json!({"conditions": {"users": {"includeUsers": ["All"], "fooUsers": ["x"]}}}));
-        assert_eq!(unevaluated_member(&users).as_deref(), Some("conditions.users.fooUsers"));
-        let filter = policy(json!({"conditions": {"devices": {"deviceFilter": {"mode": "include", "rule": "r", "fooFilter": "x"}}}}));
+        let users =
+            policy(json!({"conditions": {"users": {"includeUsers": ["All"], "fooUsers": ["x"]}}}));
+        assert_eq!(
+            unevaluated_member(&users).as_deref(),
+            Some("conditions.users.fooUsers")
+        );
+        let filter = policy(
+            json!({"conditions": {"devices": {"deviceFilter": {"mode": "include", "rule": "r", "fooFilter": "x"}}}}),
+        );
         assert_eq!(
             unevaluated_member(&filter).as_deref(),
             Some("conditions.devices.deviceFilter.fooFilter")
@@ -150,13 +164,23 @@ mod tests {
 
     #[test]
     fn grant_session_and_top_level_unknowns_are_named_annotations_are_not() {
-        let g = policy(json!({"grantControls": {"operator": "OR", "fooGrant": ["x"], "authenticationStrength@odata.context": "u"}}));
-        assert_eq!(unevaluated_member(&g).as_deref(), Some("grantControls.fooGrant"));
+        let g = policy(
+            json!({"grantControls": {"operator": "OR", "fooGrant": ["x"], "authenticationStrength@odata.context": "u"}}),
+        );
+        assert_eq!(
+            unevaluated_member(&g).as_deref(),
+            Some("grantControls.fooGrant")
+        );
         let s = policy(json!({"sessionControls": {"fooSession": {"isEnabled": true}}}));
-        assert_eq!(unevaluated_member(&s).as_deref(), Some("sessionControls.fooSession"));
+        assert_eq!(
+            unevaluated_member(&s).as_deref(),
+            Some("sessionControls.fooSession")
+        );
         let t = policy(json!({"futureTop": "x", "@odata.context": "u"}));
         assert_eq!(unevaluated_member(&t).as_deref(), Some("futureTop"));
-        let a = policy(json!({"@odata.context": "u", "grantControls": {"authenticationStrength@odata.context": "u"}}));
+        let a = policy(
+            json!({"@odata.context": "u", "grantControls": {"authenticationStrength@odata.context": "u"}}),
+        );
         assert_eq!(unevaluated_member(&a), None);
     }
 }

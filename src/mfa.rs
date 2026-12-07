@@ -26,15 +26,21 @@ pub enum NoReason {
     Disabled,
     ReportOnly,
     /// A condition limits the sign-ins the policy applies to; `condition` is the member path.
-    Narrowed { condition: String },
+    Narrowed {
+        condition: String,
+    },
     /// The grant blocks access instead of requiring MFA.
     Block,
     /// No grant control requires MFA.
     NoMfaControl,
     /// The operator is OR and `control` is an alternative that is not MFA.
-    OrWithOtherControl { control: String },
+    OrWithOtherControl {
+        control: String,
+    },
     /// The authentication strength could not be resolved.
-    StrengthUnknown { id: Option<String> },
+    StrengthUnknown {
+        id: Option<String>,
+    },
     /// The authentication strength allows `combination`, which is not multifactor.
     StrengthNotMultifactor {
         id: Option<String>,
@@ -100,9 +106,7 @@ pub fn narrowing_condition(policy: &Policy) -> Option<String> {
     let default_locations = Default::default();
     let locations = c.locations.as_ref().unwrap_or(&default_locations);
     // doc: /microsoftdocs/entra-docs | network location condition any network or location all trusted networks and locations all compliant network locations selected networks | Any location applies to all IP addresses; trusted, compliant-network or selected locations apply to those only
-    if list_set(&locations.include_locations)
-        && !contains_ci(&locations.include_locations, "All")
-    {
+    if list_set(&locations.include_locations) && !contains_ci(&locations.include_locations, "All") {
         return Some("conditions.locations.includeLocations".into());
     }
     if list_set(&locations.exclude_locations) {
@@ -115,8 +119,7 @@ pub fn narrowing_condition(policy: &Policy) -> Option<String> {
     let default_platforms = Default::default();
     let platforms = c.platforms.as_ref().unwrap_or(&default_platforms);
     // doc: /microsoftdocs/entra-docs | device platforms condition any device unsupported or unknown platform user agent string | by default the condition applies to all device platforms; Any device with excluded platforms leaves those out
-    if list_set(&platforms.include_platforms) && !contains_ci(&platforms.include_platforms, "all")
-    {
+    if list_set(&platforms.include_platforms) && !contains_ci(&platforms.include_platforms, "all") {
         return Some("conditions.platforms.includePlatforms".into());
     }
     if list_set(&platforms.exclude_platforms) {
@@ -162,7 +165,8 @@ fn grant_requires_mfa(grant: Option<&GrantControls>, catalog: &StrengthCatalog) 
 
     // Every control the grant names, with whether it is MFA by itself.
     // doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessGrantControls builtInControls operator customAuthenticationFactors termsOfUse authenticationStrength | customAuthenticationFactors and termsOfUse are controls required by the policy, beside builtInControls and authenticationStrength
-    let mut controls: Vec<(String, bool)> = builtin.iter().map(|c| (c.clone(), c == "mfa")).collect();
+    let mut controls: Vec<(String, bool)> =
+        builtin.iter().map(|c| (c.clone(), c == "mfa")).collect();
     if let Some((_, status)) = &strength {
         // doc: /microsoftdocs/entra-docs | authentication strength and require multifactor authentication cannot be used together same policy grant | the built-in Multifactor authentication strength is equivalent to the Require multifactor authentication control
         controls.push((
@@ -195,7 +199,10 @@ fn grant_requires_mfa(grant: Option<&GrantControls>, catalog: &StrengthCatalog) 
         }
     };
     if is_or {
-        if let Some((name, _)) = controls.iter().find(|(name, is_mfa)| !is_mfa && name != "authenticationStrength") {
+        if let Some((name, _)) = controls
+            .iter()
+            .find(|(name, is_mfa)| !is_mfa && name != "authenticationStrength")
+        {
             return MfaAnswer::No(NoReason::OrWithOtherControl {
                 control: name.clone(),
             });
@@ -295,40 +302,118 @@ mod tests {
 
     #[test]
     fn base_is_yes() {
-        assert_eq!(answer(&serde_json::from_value(base()).unwrap()), MfaAnswer::Yes);
+        assert_eq!(
+            answer(&serde_json::from_value(base()).unwrap()),
+            MfaAnswer::Yes
+        );
     }
 
     #[test]
     fn state_twins() {
-        assert_eq!(answer(&with(&["state"], json!("enabledForReportingButNotEnforced"))), MfaAnswer::No(NoReason::ReportOnly));
-        assert_eq!(answer(&with(&["state"], json!("disabled"))), MfaAnswer::No(NoReason::Disabled));
+        assert_eq!(
+            answer(&with(
+                &["state"],
+                json!("enabledForReportingButNotEnforced")
+            )),
+            MfaAnswer::No(NoReason::ReportOnly)
+        );
+        assert_eq!(
+            answer(&with(&["state"], json!("disabled"))),
+            MfaAnswer::No(NoReason::Disabled)
+        );
         assert_eq!(
             answer(&with(&["state"], json!("future"))),
-            MfaAnswer::NotEvaluated { condition: "state".into() }
+            MfaAnswer::NotEvaluated {
+                condition: "state".into()
+            }
         );
     }
 
     #[test]
     fn each_narrowing_condition_has_a_fail_twin() {
         let cases: Vec<(Vec<&str>, Value, &str)> = vec![
-            (vec!["conditions", "applications", "includeUserActions"], json!(["urn:user:registersecurityinfo"]), "conditions.applications.includeUserActions"),
-            (vec!["conditions", "applications", "includeApplications"], json!(["00000000-0000-0000-0000-000000000080"]), "conditions.applications.includeApplications"),
-            (vec!["conditions", "applications", "excludeApplications"], json!(["00000000-0000-0000-0000-000000000080"]), "conditions.applications.excludeApplications"),
-            (vec!["conditions", "applications", "applicationFilter"], json!({"mode": "exclude", "rule": "x"}), "conditions.applications.applicationFilter"),
-            (vec!["conditions", "signInRiskLevels"], json!(["high"]), "conditions.signInRiskLevels"),
-            (vec!["conditions", "userRiskLevels"], json!(["high"]), "conditions.userRiskLevels"),
-            (vec!["conditions", "locations"], json!({"includeLocations": ["AllTrusted"]}), "conditions.locations.includeLocations"),
-            (vec!["conditions", "locations"], json!({"includeLocations": ["All"], "excludeLocations": ["AllTrusted"]}), "conditions.locations.excludeLocations"),
-            (vec!["conditions", "clientAppTypes"], json!(["browser"]), "conditions.clientAppTypes"),
-            (vec!["conditions", "platforms"], json!({"includePlatforms": ["android"]}), "conditions.platforms.includePlatforms"),
-            (vec!["conditions", "platforms"], json!({"includePlatforms": ["all"], "excludePlatforms": ["linux"]}), "conditions.platforms.excludePlatforms"),
-            (vec!["conditions", "devices"], json!({"deviceFilter": {"mode": "exclude", "rule": "device.trustType -eq \"ServerAD\""}}), "conditions.devices.deviceFilter"),
-            (vec!["conditions", "users", "excludeRoles"], json!(["00000000-0000-0000-0000-000000000070"]), "conditions.users.excludeRoles"),
-            (vec!["conditions", "users", "excludeGuestsOrExternalUsers"], json!({"guestOrExternalUserTypes": "internalGuest"}), "conditions.users.excludeGuestsOrExternalUsers"),
-            (vec!["conditions", "users", "excludeUsers"], json!(["GuestsOrExternalUsers"]), "conditions.users.excludeUsers"),
+            (
+                vec!["conditions", "applications", "includeUserActions"],
+                json!(["urn:user:registersecurityinfo"]),
+                "conditions.applications.includeUserActions",
+            ),
+            (
+                vec!["conditions", "applications", "includeApplications"],
+                json!(["00000000-0000-0000-0000-000000000080"]),
+                "conditions.applications.includeApplications",
+            ),
+            (
+                vec!["conditions", "applications", "excludeApplications"],
+                json!(["00000000-0000-0000-0000-000000000080"]),
+                "conditions.applications.excludeApplications",
+            ),
+            (
+                vec!["conditions", "applications", "applicationFilter"],
+                json!({"mode": "exclude", "rule": "x"}),
+                "conditions.applications.applicationFilter",
+            ),
+            (
+                vec!["conditions", "signInRiskLevels"],
+                json!(["high"]),
+                "conditions.signInRiskLevels",
+            ),
+            (
+                vec!["conditions", "userRiskLevels"],
+                json!(["high"]),
+                "conditions.userRiskLevels",
+            ),
+            (
+                vec!["conditions", "locations"],
+                json!({"includeLocations": ["AllTrusted"]}),
+                "conditions.locations.includeLocations",
+            ),
+            (
+                vec!["conditions", "locations"],
+                json!({"includeLocations": ["All"], "excludeLocations": ["AllTrusted"]}),
+                "conditions.locations.excludeLocations",
+            ),
+            (
+                vec!["conditions", "clientAppTypes"],
+                json!(["browser"]),
+                "conditions.clientAppTypes",
+            ),
+            (
+                vec!["conditions", "platforms"],
+                json!({"includePlatforms": ["android"]}),
+                "conditions.platforms.includePlatforms",
+            ),
+            (
+                vec!["conditions", "platforms"],
+                json!({"includePlatforms": ["all"], "excludePlatforms": ["linux"]}),
+                "conditions.platforms.excludePlatforms",
+            ),
+            (
+                vec!["conditions", "devices"],
+                json!({"deviceFilter": {"mode": "exclude", "rule": "device.trustType -eq \"ServerAD\""}}),
+                "conditions.devices.deviceFilter",
+            ),
+            (
+                vec!["conditions", "users", "excludeRoles"],
+                json!(["00000000-0000-0000-0000-000000000070"]),
+                "conditions.users.excludeRoles",
+            ),
+            (
+                vec!["conditions", "users", "excludeGuestsOrExternalUsers"],
+                json!({"guestOrExternalUserTypes": "internalGuest"}),
+                "conditions.users.excludeGuestsOrExternalUsers",
+            ),
+            (
+                vec!["conditions", "users", "excludeUsers"],
+                json!(["GuestsOrExternalUsers"]),
+                "conditions.users.excludeUsers",
+            ),
         ];
         for (path, value, expected) in cases {
-            assert_eq!(answer(&with(&path, value)), narrowed(expected), "{expected}");
+            assert_eq!(
+                answer(&with(&path, value)),
+                narrowed(expected),
+                "{expected}"
+            );
         }
     }
 
@@ -336,31 +421,75 @@ mod tests {
     fn all_values_and_scope_members_do_not_narrow() {
         // Pass twins: "all" forms, and user/group scope (not part of this question).
         let cases: Vec<(Vec<&str>, Value)> = vec![
-            (vec!["conditions", "locations"], json!({"includeLocations": ["All"]})),
-            (vec!["conditions", "platforms"], json!({"includePlatforms": ["all"]})),
-            (vec!["conditions", "users", "excludeUsers"], json!(["00000000-0000-0000-0000-000000000050"])),
-            (vec!["conditions", "users", "excludeGroups"], json!(["00000000-0000-0000-0000-000000000060"])),
-            (vec!["conditions", "users", "includeUsers"], json!(["00000000-0000-0000-0000-000000000050"])),
+            (
+                vec!["conditions", "locations"],
+                json!({"includeLocations": ["All"]}),
+            ),
+            (
+                vec!["conditions", "platforms"],
+                json!({"includePlatforms": ["all"]}),
+            ),
+            (
+                vec!["conditions", "users", "excludeUsers"],
+                json!(["00000000-0000-0000-0000-000000000050"]),
+            ),
+            (
+                vec!["conditions", "users", "excludeGroups"],
+                json!(["00000000-0000-0000-0000-000000000060"]),
+            ),
+            (
+                vec!["conditions", "users", "includeUsers"],
+                json!(["00000000-0000-0000-0000-000000000050"]),
+            ),
             (vec!["conditions", "signInRiskLevels"], json!([])),
-            (vec!["conditions", "applications", "applicationFilter"], Value::Null),
+            (
+                vec!["conditions", "applications", "applicationFilter"],
+                Value::Null,
+            ),
         ];
         for (path, value) in cases {
-            assert_eq!(answer(&with(&path, value.clone())), MfaAnswer::Yes, "{path:?} {value}");
+            assert_eq!(
+                answer(&with(&path, value.clone())),
+                MfaAnswer::Yes,
+                "{path:?} {value}"
+            );
         }
     }
 
     #[test]
     fn unevaluated_members_twins() {
         for (path, value, expected) in [
-            (vec!["conditions", "insiderRiskLevels"], json!("elevated"), "conditions.insiderRiskLevels"),
-            (vec!["conditions", "servicePrincipalRiskLevels"], json!(["high"]), "conditions.servicePrincipalRiskLevels"),
-            (vec!["conditions", "authenticationFlows"], json!({"transferMethods": "deviceCodeFlow"}), "conditions.authenticationFlows"),
-            (vec!["conditions", "fooConditions"], json!(["x"]), "conditions.fooConditions"),
-            (vec!["grantControls", "fooGrant"], json!(["x"]), "grantControls.fooGrant"),
+            (
+                vec!["conditions", "insiderRiskLevels"],
+                json!("elevated"),
+                "conditions.insiderRiskLevels",
+            ),
+            (
+                vec!["conditions", "servicePrincipalRiskLevels"],
+                json!(["high"]),
+                "conditions.servicePrincipalRiskLevels",
+            ),
+            (
+                vec!["conditions", "authenticationFlows"],
+                json!({"transferMethods": "deviceCodeFlow"}),
+                "conditions.authenticationFlows",
+            ),
+            (
+                vec!["conditions", "fooConditions"],
+                json!(["x"]),
+                "conditions.fooConditions",
+            ),
+            (
+                vec!["grantControls", "fooGrant"],
+                json!(["x"]),
+                "grantControls.fooGrant",
+            ),
         ] {
             assert_eq!(
                 answer(&with(&path, value)),
-                MfaAnswer::NotEvaluated { condition: expected.into() }
+                MfaAnswer::NotEvaluated {
+                    condition: expected.into()
+                }
             );
             // Pass twin: the same member, unset.
             assert_eq!(answer(&with(&path, Value::Null)), MfaAnswer::Yes);
@@ -370,50 +499,94 @@ mod tests {
     #[test]
     fn grant_twins() {
         let g = |v: Value| answer(&with(&["grantControls"], v));
-        assert_eq!(g(json!({"operator": "AND", "builtInControls": ["mfa", "compliantDevice"]})), MfaAnswer::Yes);
+        assert_eq!(
+            g(json!({"operator": "AND", "builtInControls": ["mfa", "compliantDevice"]})),
+            MfaAnswer::Yes
+        );
         assert_eq!(
             g(json!({"operator": "OR", "builtInControls": ["mfa", "compliantDevice"]})),
-            MfaAnswer::No(NoReason::OrWithOtherControl { control: "compliantDevice".into() })
+            MfaAnswer::No(NoReason::OrWithOtherControl {
+                control: "compliantDevice".into()
+            })
         );
         assert_eq!(
-            g(json!({"operator": "OR", "builtInControls": ["mfa"], "termsOfUse": ["00000000-0000-0000-0000-000000000040"]})),
-            MfaAnswer::No(NoReason::OrWithOtherControl { control: "termsOfUse:00000000-0000-0000-0000-000000000040".into() })
+            g(
+                json!({"operator": "OR", "builtInControls": ["mfa"], "termsOfUse": ["00000000-0000-0000-0000-000000000040"]})
+            ),
+            MfaAnswer::No(NoReason::OrWithOtherControl {
+                control: "termsOfUse:00000000-0000-0000-0000-000000000040".into()
+            })
         );
         assert_eq!(
-            g(json!({"operator": "OR", "builtInControls": ["mfa"], "customAuthenticationFactors": ["00000000-0000-0000-0000-000000000041"]})),
-            MfaAnswer::No(NoReason::OrWithOtherControl { control: "customAuthenticationFactors:00000000-0000-0000-0000-000000000041".into() })
+            g(
+                json!({"operator": "OR", "builtInControls": ["mfa"], "customAuthenticationFactors": ["00000000-0000-0000-0000-000000000041"]})
+            ),
+            MfaAnswer::No(NoReason::OrWithOtherControl {
+                control: "customAuthenticationFactors:00000000-0000-0000-0000-000000000041".into()
+            })
         );
-        assert_eq!(g(json!({"operator": "OR", "builtInControls": ["block"]})), MfaAnswer::No(NoReason::Block));
-        assert_eq!(g(json!({"operator": "OR", "builtInControls": ["compliantDevice"]})), MfaAnswer::No(NoReason::NoMfaControl));
+        assert_eq!(
+            g(json!({"operator": "OR", "builtInControls": ["block"]})),
+            MfaAnswer::No(NoReason::Block)
+        );
+        assert_eq!(
+            g(json!({"operator": "OR", "builtInControls": ["compliantDevice"]})),
+            MfaAnswer::No(NoReason::NoMfaControl)
+        );
         assert_eq!(g(Value::Null), MfaAnswer::No(NoReason::NoMfaControl));
         assert_eq!(
             g(json!({"builtInControls": ["mfa", "compliantDevice"]})),
-            MfaAnswer::NotEvaluated { condition: "grantControls.operator".into() }
+            MfaAnswer::NotEvaluated {
+                condition: "grantControls.operator".into()
+            }
         );
     }
 
     #[test]
     fn strength_twins() {
-        let g = |s: Value| answer(&with(&["grantControls"], json!({"operator": "OR", "builtInControls": [], "authenticationStrength": s})));
-        assert_eq!(g(json!({"id": "00000000-0000-0000-0000-000000000004", "allowedCombinations": ["windowsHelloForBusiness", "fido2", "x509CertificateMultiFactor"]})), MfaAnswer::Yes);
+        let g = |s: Value| {
+            answer(&with(
+                &["grantControls"],
+                json!({"operator": "OR", "builtInControls": [], "authenticationStrength": s}),
+            ))
+        };
         assert_eq!(
-            g(json!({"id": "00000000-0000-0000-0000-000000000005", "allowedCombinations": ["fido2", "password"]})),
-            MfaAnswer::No(NoReason::StrengthNotMultifactor { id: Some("00000000-0000-0000-0000-000000000005".into()), combination: "password".into() })
+            g(
+                json!({"id": "00000000-0000-0000-0000-000000000004", "allowedCombinations": ["windowsHelloForBusiness", "fido2", "x509CertificateMultiFactor"]})
+            ),
+            MfaAnswer::Yes
+        );
+        assert_eq!(
+            g(
+                json!({"id": "00000000-0000-0000-0000-000000000005", "allowedCombinations": ["fido2", "password"]})
+            ),
+            MfaAnswer::No(NoReason::StrengthNotMultifactor {
+                id: Some("00000000-0000-0000-0000-000000000005".into()),
+                combination: "password".into()
+            })
         );
         assert_eq!(
             g(json!({"id": "00000000-0000-0000-0000-000000000006"})),
-            MfaAnswer::No(NoReason::StrengthUnknown { id: Some("00000000-0000-0000-0000-000000000006".into()) })
+            MfaAnswer::No(NoReason::StrengthUnknown {
+                id: Some("00000000-0000-0000-0000-000000000006".into())
+            })
         );
     }
 
     #[test]
     fn session_controls_do_not_change_the_answer() {
-        let p = with(&["sessionControls"], json!({"signInFrequency": {"isEnabled": true, "frequencyInterval": "everyTime", "authenticationType": "primaryAndSecondaryAuthentication"}}));
+        let p = with(
+            &["sessionControls"],
+            json!({"signInFrequency": {"isEnabled": true, "frequencyInterval": "everyTime", "authenticationType": "primaryAndSecondaryAuthentication"}}),
+        );
         assert_eq!(answer(&p), MfaAnswer::Yes);
     }
 
     #[test]
     fn display_is_separate_from_data() {
-        assert_eq!(narrowed("conditions.clientAppTypes").to_string(), "no: narrowed by conditions.clientAppTypes");
+        assert_eq!(
+            narrowed("conditions.clientAppTypes").to_string(),
+            "no: narrowed by conditions.clientAppTypes"
+        );
     }
 }
