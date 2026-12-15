@@ -220,6 +220,7 @@ pub fn snapshot_json(raw: &RawSnapshot) -> String {
 }
 
 /// Both views from the raw reads.
+#[derive(Debug)]
 pub struct Analysis {
     pub coverage: CoverageReport,
     pub rehearsal: RehearsalReport,
