@@ -6,9 +6,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-cargo run -q -- replay tests/fixtures/rehearsal-snapshot --out "$out/report" >/dev/null
+# Two pages: the rehearsal snapshot (sign-ins, so groups and a report.json) and the replay
+# snapshot (no sign-ins, but rows with nothing required for the outcome filter).
+cargo run -q -- replay tests/fixtures/rehearsal-snapshot --out "$out/rehearsal" >/dev/null
+cargo run -q -- replay tests/fixtures/replay-snapshot --out "$out/replay" >/dev/null
 cd e2e
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/.browsers"
+export E2E_TALLY="$out/tally"
 npm install --no-audit --no-fund --silent
 npx --no-install playwright install chromium >/dev/null
-node check.mjs "$out/report/report.html"
+for page in rehearsal replay; do
+  echo "== $page"
+  node check.mjs "$out/$page/report.html"
+done
+total=$(awk '{s+=$1} END {print s+0}' "$E2E_TALLY")
+[ "$total" -gt 0 ] || { echo "no page had a nothing-required row to filter"; exit 1; }
+echo "nothing-required rows filtered across pages: $total"

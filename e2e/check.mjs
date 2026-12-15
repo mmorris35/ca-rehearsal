@@ -18,14 +18,19 @@ function embed(id) {
   assert.ok(!text.includes("<"), `embed ${id} holds no literal <`);
   return JSON.parse(text);
 }
-const rep = embed("report-data");
+// A page written with sign-ins carries report.json (the rehearsal view); one written from a
+// snapshot without sign-ins carries the coverage view only.
+const rep = html.includes('id="report-data"') ? embed("report-data") : null;
 const cov = embed("coverage-data");
-const reportJson = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "report.json"), "utf8"));
-assert.deepEqual(rep, reportJson, "the embed equals report.json");
+if (rep) {
+  const reportJson = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "report.json"), "utf8"));
+  assert.deepEqual(rep, reportJson, "the embed equals report.json");
+}
 
 const browser = await chromium.launch();
 const problems = [];
 let passed = 0;
+let nothingRequiredRows = 0;
 function ok(name) { passed += 1; console.log("ok -", name); }
 
 // ---- Scripts on.
@@ -35,11 +40,14 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   await page.goto(url);
 
-  // The hashed script ran under the policy: a control the script draws is there.
-  const count = await page.locator("#groups-count").textContent();
-  assert.equal(count, `${rep.groups.length} of ${rep.groups.length} groups shown`);
+  // The hashed script ran under the policy: the controls the script draws are there.
+  const shown = Math.min(cov.outcomes.length, 2000);
+  assert.equal(await page.locator("#outcomes-count").textContent(), `${cov.outcomes.length} rows match; ${shown} shown (the CSV holds every row)`);
+  if (rep) {
+    assert.equal(await page.locator("#groups-count").textContent(), `${rep.groups.length} of ${rep.groups.length} groups shown`);
+  }
   assert.ok((await page.locator("#f-policy option").count()) === cov.policies.length + 1, "policy options filled");
-  ok("the pinned script executes under the policy (groups count drawn, policy options filled)");
+  ok("the pinned script executes under the policy (counts drawn, policy options filled)");
 
   const visibleRows = (sel) => page.locator(`${sel} tr:not(.detail):not(.hide)`).count();
   assert.equal(await visibleRows("#outcomes-body"), Math.min(cov.outcomes.length, 2000));
@@ -61,15 +69,16 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   const [field, values] = [optionValue.slice(0, optionValue.indexOf("=")), optionValue.slice(optionValue.indexOf("=") + 1).split("|")];
   await page.selectOption("#f-outcome", { label: "nothing required" });
   const expected = cov.outcomes.filter((r) => values.includes(String(r[field])));
-  assert.ok(expected.length > 0, "the fixture has rows with nothing required");
   assert.equal(await visibleRows("#outcomes-body"), expected.length);
   const shownOutcomes = await page.locator("#outcomes-body tr:not(.detail) td:nth-child(6)").allTextContents();
   assert.deepEqual(new Set(shownOutcomes), new Set(expected.map((r) => r.outcome)));
-  ok(`filter by "nothing required" shows ${expected.length} rows, each with the data's outcome text`);
+  ok(`filter by "nothing required" shows ${expected.length} of ${cov.outcomes.length} rows, each with the data's outcome text`);
+  nothingRequiredRows += expected.length;
 
   await page.selectOption("#f-outcome", { value: "" });
   assert.equal(await visibleRows("#outcomes-body"), Math.min(cov.outcomes.length, 2000));
 
+  if (rep && rep.groups.length > 0) {
   // Sort the groups by their sign-in count: ascending, then descending.
   const headers = await page.locator("#groups-table thead th").allTextContents();
   const col = headers.indexOf("signIns") + 1;
@@ -98,6 +107,7 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   await firstGroup.click();
   assert.equal(await page.locator("#groups-body tr.detail").count(), 0);
   ok("a group row opens to a name/value list and closes again");
+  }
 
   // Expand one sign-in trace: the first outcome row's trace, from the coverage data.
   const first = cov.outcomes[0];
@@ -128,13 +138,17 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(url);
-  assert.equal(await page.locator("#groups-body tr").count(), rep.groups.length);
-  assert.equal(await page.locator("#groups-count").textContent(), "");
+  if (rep) {
+    assert.equal(await page.locator("#groups-body tr").count(), rep.groups.length);
+    assert.equal(await page.locator("#groups-count").textContent(), "");
+    assert.ok((await page.locator("p.headline").textContent()).length > 0);
+  }
   assert.equal(await page.locator("#outcomes-body tr").count(), 0);
+  assert.equal(await page.locator("#outcomes-count").textContent(), "");
   assert.ok((await page.locator("h2", { hasText: "Policies" }).count()) >= 1);
-  assert.ok((await page.locator("p.headline").textContent()).length > 0);
+  assert.equal(await page.locator("table tr").count() > cov.policies.length, true);
   assert.equal(await page.locator("#f-policy option").count(), 1);
-  ok(`with scripts off the ${rep.groups.length} group rows, the headline and the policies render; nothing is drawn by script`);
+  ok(`with scripts off the static tables render (${rep ? rep.groups.length + " group rows, the headline, " : ""}the policies); nothing is drawn by script`);
   await context.close();
 }
 
@@ -143,4 +157,6 @@ if (problems.length) {
   console.error("page problems:\n" + problems.join("\n"));
   process.exit(1);
 }
-console.log(`${passed} checks passed`);
+console.log(`${passed} checks passed; ${nothingRequiredRows} nothing-required rows seen`);
+// The caller sums this across pages: at least one page must exercise the filter on real rows.
+fs.appendFileSync(process.env.E2E_TALLY || "/dev/null", `${nothingRequiredRows}\n`);
