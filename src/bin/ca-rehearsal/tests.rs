@@ -802,18 +802,23 @@ fn replay_gives_the_same_files_as_the_live_run() {
     );
     let sign_ins = live_raw.reads.iter().find(|r| r.key == SIGN_INS).unwrap();
     assert_eq!(sign_ins.status, ReadStatus::Unavailable);
-    assert!(run.out.contains("ready to enforce: not decided ("), "{}", run.out);
+    assert!(
+        run.out.contains("ready to enforce: not decided ("),
+        "{}",
+        run.out
+    );
 
+    // The replay reads the live run's own snapshot.json (which holds the sign-ins read too).
     let replayed = temp_dir("replay");
     let mut idle = FakeNet::new(Pages::default());
-    let fixture_path = fixture_dir().display().to_string();
+    let live_path = live.display().to_string();
     let replayed_path = replayed.display().to_string();
     let run = run_cli(
         &mut idle,
         limits(),
         &[
             "replay",
-            fixture_path.as_str(),
+            live_path.as_str(),
             "--out",
             replayed_path.as_str(),
         ],
@@ -828,6 +833,8 @@ fn replay_gives_the_same_files_as_the_live_run() {
         "matrix.csv",
         "outcomes.csv",
         "traces.json",
+        "groups.csv",
+        "report.json",
         "report.html",
     ] {
         let a = fs::read_to_string(live.join(name)).unwrap();

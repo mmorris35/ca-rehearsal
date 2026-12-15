@@ -262,13 +262,19 @@ fn unexplained_until_a_row_is_added() {
 }
 
 fn two_overlapping_rows(first: &str, second: &str) -> Vec<Cause> {
-    let row = |id: &str, outcome: &str| {
+    // The same two rows every time (alpha intended, beta fix-first); only their order varies.
+    let row = |id: &str| {
+        let outcome = if id == "alpha" {
+            "intended"
+        } else {
+            "fix-first"
+        };
         format!(
             "[[cause]]\nid = \"{id}\"\noutcome = \"{outcome}\"\ncause = \"{id} cause\"\n\
              fix = \"{id} fix\"\nwhen.clientAppUsed = \"IMAP\"\n"
         )
     };
-    let text = format!("{}{}", row(first, "intended"), row(second, "fix-first"));
+    let text = format!("{}{}", row(first), row(second));
     parse_causes(&text).unwrap()
 }
 
