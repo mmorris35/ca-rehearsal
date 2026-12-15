@@ -246,6 +246,11 @@ scripts off, the static tables still render, and the CSV files hold every row.
 - **Users x policies**: one row per user and policy cell (matrix.csv), filtered by the same
   user and policy fields and by cell state.
 
+`e2e/run.sh` opens both fixture reports headless from `file://` (Playwright and Chromium
+installed inside `e2e/`), scripts on and off, and compares every visible count to the embedded
+data; `tests/report_ui.rs` checks the policy hashes, the inert embeds and the display-only
+script, each against a mutant.
+
 ## Neutral-name gate
 
 CI refuses a fixed list of names in the tree, the commit messages and the pull request text (`ci/neutral_names.py`). The list is stored as SHA-256 hashes in `ci/denylist.sha256`. That keeps the names out of the plain text; it is not secret, because a short word is easy to recover from its hash.
