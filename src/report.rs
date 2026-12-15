@@ -860,7 +860,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     let mut s = String::new();
     s.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
     s.push_str(&csp_meta(SCRIPT, STYLE));
-    s.push_str("<title>Conditional Access coverage</title>\n");
+    s.push_str("<title>Pachinko \u{2014} CA Rehearsal</title>\n");
     s.push_str(&format!("<style>{STYLE}</style>\n</head>\n<body>\n"));
     if let Some(r) = rehearsal {
         s.push_str(&rehearsal_html_section(r));
