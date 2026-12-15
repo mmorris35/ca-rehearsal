@@ -634,14 +634,14 @@ fn html_escape_twin() {
     assert!(html.contains("&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;"));
     assert!(html.contains("\\u003cscript\\u003ealert(1)\\u003c/script\\u003e"));
     // The embedded data still holds the names as they are.
-    let start = html.find("id=\"report-data\">").unwrap() + "id=\"report-data\">".len();
+    let start = html.find("id=\"coverage-data\">").unwrap() + "id=\"coverage-data\">".len();
     let end = start + html[start..].find("</script>").unwrap();
     let data: Value = serde_json::from_str(&html[start..end]).unwrap();
     assert!(data["policies"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|p| p["name"] == script_policy));
+        .any(|p| p["label"].as_str().unwrap().starts_with(script_policy)));
     // No external assets.
     for needle in ["src=\"http", "href=\"http", "<link", "src=\"//"] {
         assert!(!html.contains(needle), "{needle}");
