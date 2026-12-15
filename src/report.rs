@@ -3,11 +3,14 @@
 //!
 //! Every CSV cell gets the formula guard (a cell that starts with `=`, `+`, `-`, `@`, a tab or a
 //! carriage return is prefixed with a single quote). The HTML report escapes every tenant string,
-//! and the JSON it embeds in a `<script>` element escapes `<`, `>` and `&`.
+//! the JSON it embeds in non-executable `<script type="application/json">` elements escapes `<`,
+//! `>`, `&` and the two line separators, and a Content-Security-Policy pins its one inline script
+//! and one inline style by hash. The script only filters, sorts and expands what this library
+//! computed.
 
 use crate::coverage::{
     Activation, Bins, Cell, CellState, CoverageReport, Missing, PairOutcome, PolicyEntry,
-    ScopePath, Trace, UserEntry,
+    ScopePath, Trace, TraceEntry, TraceResult, UserEntry,
 };
 use crate::rehearsal::{CauseMatch, Explanation, Group, RehearsalReport};
 use crate::signin::{Alternative, CanBeMet};
@@ -131,12 +134,15 @@ fn not_evaluated_text(o: &PairOutcome) -> String {
     }
 }
 
+/// The can-be-met word for a control this case cannot meet (the HTML filter keys on it too).
+const MET_NO: &str = "no";
+
 fn can_be_met_parts(c: &Option<CanBeMet>) -> (&'static str, String) {
     let detail = |v: &CanBeMet| serde_json::to_string(v).unwrap_or_default();
     match c {
         None => ("", String::new()),
         Some(CanBeMet::Yes) => ("yes", String::new()),
-        Some(v @ CanBeMet::No { .. }) => ("no", detail(v)),
+        Some(v @ CanBeMet::No { .. }) => (MET_NO, detail(v)),
         Some(CanBeMet::Unknown { path }) => ("unknown", path.clone()),
     }
 }
@@ -379,171 +385,211 @@ const STYLE: &str = "body{font-family:sans-serif;margin:1.5em;color:#1b1b1b}\
 table{border-collapse:collapse;margin:0.5em 0}\
 th,td{border:1px solid #c8c8c8;padding:0.2em 0.5em;text-align:left;vertical-align:top}\
 th{background:#f0f0f0}.warn{background:#fff4ce;padding:0.5em;border:1px solid #e0c060}\
-.filters label{margin-right:1em}#trace{white-space:pre-wrap;border:1px solid #c8c8c8;padding:0.5em}\
-tr.pick{cursor:pointer}tr.pick:hover{background:#eef4ff}";
+.filters label{margin-right:1em}\
+tr.pick{cursor:pointer}tr.pick:hover{background:#eef4ff}\
+th.sort{cursor:pointer;text-decoration:underline dotted}th[aria-sort]{background:#dde8f8}\
+tr.detail td{background:#fafafa;white-space:pre-wrap}\
+tr.detail dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:0.1em 1em}\
+tr.detail dt{font-weight:bold}tr.detail dd{margin:0}.hide{display:none}";
 
-/// The client-side filter. It reads the embedded data and renders with textContent only.
-const SCRIPT: &str = r#"(function () {
+/// The client-side layer: it reads the embedded data and only filters, sorts and expands what the
+/// library computed. Every value reaches the page through textContent. No eval, no HTML strings.
+const SCRIPT: &str = r##"(function () {
   "use strict";
-  var data = JSON.parse(document.getElementById("report-data").textContent);
-  var users = {}, policies = {}, cases = {};
-  data.users.forEach(function (u) { users[u.id] = u; });
-  data.policies.forEach(function (p) { policies[p.id] = p; });
-  data.cases.forEach(function (c) { cases[c.id] = c; });
-  var LIMIT = 2000;
-  function el(tag, text) {
+  function byId(id) { return document.getElementById(id); }
+  function el(tag, text, cls) {
     var e = document.createElement(tag);
-    if (text !== undefined) { e.textContent = String(text); }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    if (cls) { e.className = cls; }
     return e;
   }
-  function row(cells) {
-    var tr = el("tr");
+  function row(cells, cls) {
+    var tr = el("tr", undefined, cls);
     cells.forEach(function (c) { tr.appendChild(el("td", c)); });
     return tr;
   }
-  function pathText(p) {
-    if (!p) { return ""; }
-    switch (p.kind) {
-      case "allUsers": return "all users";
-      case "user": return "user";
-      case "group": return "group " + p.name + (p.nested === false ? " (direct)" : p.nested === true ? " (nested)" : " (direct or nested: partial read)");
-      case "role": return "role " + p.name + " (active)";
-      case "guestType": return "guest type " + p.guestType;
-    }
-    return "";
+  function parseData(id) {
+    var e = byId(id);
+    return e ? JSON.parse(e.textContent) : null;
   }
-  function missingText(m) {
-    switch (m.missing) {
-      case "users": return "users";
-      case "groupMembers": return "members of group " + m.groupName;
-      case "activeRoles": return "active roles";
-      case "eligibleRoles": return "eligible roles";
-      case "member": return "member " + m.member;
-    }
-    return "";
+  function cmp(a, b) {
+    var x = Number(a), y = Number(b);
+    if (a !== "" && b !== "" && !isNaN(x) && !isNaN(y)) { return x - y; }
+    a = String(a).toLowerCase(); b = String(b).toLowerCase();
+    return a < b ? -1 : a > b ? 1 : 0;
   }
-  function stateText(s) {
-    if (!s) { return ""; }
-    switch (s.state) {
-      case "inScope": return "in scope via " + pathText(s.via);
-      case "excluded": return "excluded via " + pathText(s.via) + (s.listedException ? " (listed exception)" : "") + (s.includedVia ? "; also included via " + pathText(s.includedVia) : "");
-      case "notInScope": return "not in scope";
-      case "inScopeWhenActivated": return "in scope only when role " + s.roleName + " is activated";
-      case "notEvaluated": return "not evaluated: " + missingText(s.because);
-    }
-    return "";
+  function distinct(values) {
+    var seen = {}, out = [];
+    values.forEach(function (v) { if (v !== "" && !seen[v]) { seen[v] = true; out.push(v); } });
+    return out.sort(cmp);
   }
-  var OUTCOME = { blocked: "blocked", mfaPlusDevice: "MFA plus device", mfaOnly: "MFA only", deviceOnly: "device only", nothingRequired: "nothing required" };
-  function outcomeKey(o) {
-    if (typeof o === "string") { return o; }
-    return "notEvaluated";
+  function fillSelect(select, values) {
+    if (!select) { return; }
+    values.forEach(function (v) {
+      var o = el("option", v);
+      o.value = v;
+      select.appendChild(o);
+    });
   }
-  function outcomeText(o) {
-    if (typeof o === "string") { return OUTCOME[o] || o; }
-    if (o.notEvaluated) { return "not evaluated: policy " + o.notEvaluated.policyId + ", " + o.notEvaluated.condition; }
-    if (o.notEvaluatedRead) { return "not evaluated: policy " + o.notEvaluatedRead.policyId + ", read " + missingText(o.notEvaluatedRead.because); }
-    return JSON.stringify(o);
+  function matches(text, fields) {
+    if (!text) { return true; }
+    return fields.some(function (s) { return String(s).toLowerCase().indexOf(text) >= 0; });
   }
-  function metText(m) {
-    if (m === null || m === undefined) { return ""; }
-    if (m === "yes") { return "yes"; }
-    if (m.no) { return "no: policy " + m.no.policyId + ", " + JSON.stringify(m.no.control) + ", " + JSON.stringify(m.no.reason); }
-    if (m.unknown) { return "unknown: " + m.unknown.path; }
-    return JSON.stringify(m);
+  // A header click sorts: first ascending, again descending, a third time back to the given order.
+  function sortable(table, state, rerender) {
+    var ths = Array.prototype.slice.call(table.querySelectorAll("thead th"));
+    ths.forEach(function (th, i) {
+      th.className = "sort";
+      th.addEventListener("click", function () {
+        var dir = state.column === i ? (state.dir === "ascending" ? "descending" : state.dir === "descending" ? null : "ascending") : "ascending";
+        state.column = dir ? i : null;
+        state.dir = dir;
+        ths.forEach(function (t) { t.removeAttribute("aria-sort"); });
+        if (dir) { th.setAttribute("aria-sort", dir); }
+        rerender();
+      });
+    });
   }
-  function resultText(r) {
-    if (r === "disabled") { return "disabled"; }
-    if (r.applies) { return "applies via " + JSON.stringify(r.applies.via) + "; grant " + JSON.stringify(r.applies.grant); }
-    if (r.doesNotApply) {
-      var d = r.doesNotApply;
-      if (d.by === "exclusion") { return "does not apply: excluded (" + d.kind + ") " + d.id; }
-      return "does not apply: " + d.condition + " is " + JSON.stringify(d.policyValue) + ", the case has " + JSON.stringify(d.caseValue);
-    }
-    if (r.notEvaluated) { return "not evaluated: " + r.notEvaluated.condition; }
-    if (r.notEvaluatedRead) { return "not evaluated: read " + missingText(r.notEvaluatedRead.because); }
-    return JSON.stringify(r);
+  function sorted(items, state, cellText) {
+    if (state.column === null) { return items; }
+    var sign = state.dir === "descending" ? -1 : 1, i = state.column;
+    return items.slice().sort(function (a, b) { return sign * cmp(cellText(a, i), cellText(b, i)); });
   }
-  function applies(trace, policyId) {
-    return trace.policies.some(function (p) { return p.id === policyId && p.result.applies; });
+  // An expandable detail row under a row: a name/value list, or a table.
+  function toggleDetail(tr, build, span) {
+    var next = tr.nextSibling;
+    if (next && next.className === "detail") { next.parentNode.removeChild(next); return; }
+    var d = el("tr", undefined, "detail"), td = el("td");
+    td.colSpan = span;
+    td.appendChild(build());
+    d.appendChild(td);
+    tr.parentNode.insertBefore(d, tr.nextSibling);
   }
-  var fOutcome = document.getElementById("f-outcome");
-  var fPolicy = document.getElementById("f-policy");
-  var fUser = document.getElementById("f-user");
-  var fState = document.getElementById("f-state");
-  data.policies.forEach(function (p) {
-    var o = el("option", p.name + " (" + p.id + ")" + (p.counted ? "" : " [" + p.state + ", not counted]"));
+  function pairs(names, values) {
+    var dl = el("dl");
+    names.forEach(function (n, i) {
+      dl.appendChild(el("dt", n));
+      dl.appendChild(el("dd", values[i]));
+    });
+    return dl;
+  }
+
+  // ---- The groups: the static rows the library wrote, filtered, sorted and expanded in place.
+  var rep = parseData("report-data");
+  var gtable = byId("groups-table");
+  if (rep && gtable) {
+    var gbody = byId("groups-body");
+    var gnames = Array.prototype.map.call(gtable.querySelectorAll("thead th"), function (th) { return th.textContent; });
+    var grows = Array.prototype.slice.call(gbody.querySelectorAll("tr"));
+    var gcells = function (tr) { return Array.prototype.map.call(tr.children, function (td) { return td.textContent; }); };
+    var gtext = grows.map(gcells);
+    var col = function (name) { return gnames.indexOf(name); };
+    var gPolicy = byId("g-policy"), gUser = byId("g-user"), gWord = byId("g-explanation");
+    fillSelect(gPolicy, distinct(gtext.map(function (c) { return c[col("policyName")]; })));
+    fillSelect(gWord, distinct(gtext.map(function (c) { return c[col("explanation")]; })));
+    var gstate = { column: null, dir: null };
+    grows.forEach(function (tr, i) {
+      tr.className = "pick";
+      tr.addEventListener("click", function () {
+        toggleDetail(tr, function () { return pairs(gnames, gtext[i]); }, gnames.length);
+      });
+    });
+    var grender = function () {
+      var text = gUser.value.trim().toLowerCase(), policy = gPolicy.value, word = gWord.value;
+      Array.prototype.slice.call(gbody.querySelectorAll("tr.detail")).forEach(function (d) { d.parentNode.removeChild(d); });
+      var order = sorted(grows.map(function (_, i) { return i; }), gstate, function (i, c) { return gtext[i][c]; });
+      var shown = 0;
+      order.forEach(function (i) {
+        var c = gtext[i];
+        var ok = matches(text, [c[col("userName")], c[col("userId")]]) &&
+          (!policy || c[col("policyName")] === policy) && (!word || c[col("explanation")] === word);
+        grows[i].classList.toggle("hide", !ok);
+        if (ok) { shown += 1; }
+        gbody.appendChild(grows[i]);
+      });
+      byId("groups-count").textContent = shown + " of " + rep.groups.length + " groups shown";
+    };
+    sortable(gtable, gstate, grender);
+    [gPolicy, gWord].forEach(function (f) { f.addEventListener("change", grender); });
+    gUser.addEventListener("input", grender);
+    grender();
+  }
+
+  // ---- The coverage view: rows the library rendered to text, filtered and sorted here.
+  var cov = parseData("coverage-data");
+  if (!cov) { return; }
+  var LIMIT = 2000;
+  var fOutcome = byId("f-outcome"), fPolicy = byId("f-policy"), fUser = byId("f-user"), fState = byId("f-state");
+  cov.policies.forEach(function (p) {
+    var o = el("option", p.label);
     o.value = p.id;
     fPolicy.appendChild(o);
   });
-  function userMatches(u, text) {
-    if (!text) { return true; }
-    return [u.id, u.displayName, u.userPrincipalName].some(function (s) { return String(s).toLowerCase().indexOf(text) >= 0; });
+  // A select value is "field=value" (or "field=a|b"): the row's field must equal one value. The
+  // fields and values come from the page the library wrote, never from this script.
+  function fieldFilter(value) {
+    if (!value) { return function () { return true; }; }
+    var at = value.indexOf("="), f = value.slice(0, at), vs = value.slice(at + 1).split("|");
+    return function (r) { return vs.indexOf(String(r[f])) >= 0; };
   }
-  function showTrace(key) {
-    var box = document.getElementById("trace");
-    var t = data.traces[key];
-    box.textContent = "";
-    if (!t) { return; }
+  var OUT_COLS = ["user", "name", "account", "caseId", "row", "outcome", "canBeMet", "listedException", "traceShort"];
+  var MAT_COLS = ["user", "name", "account", "policy", "column", "state", "atRest", "activated"];
+  var ostate = { column: null, dir: null }, mstate = { column: null, dir: null };
+  var otable = byId("outcomes-body").parentNode, mtable = byId("matrix-body").parentNode;
+  function traceTable(key) {
+    var t = cov.traces[key], box = el("div");
+    if (!t) { return el("div", "trace " + key + " is not in this report"); }
     box.appendChild(el("div", "trace " + key));
     box.appendChild(el("div", t.combination));
-    var list = t.policies.slice().sort(function (a, b) {
-      return a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
     var table = el("table");
     table.appendChild(row(["policy", "id", "state", "counted", "user scope", "result"]));
-    list.forEach(function (p) {
-      table.appendChild(row([p.name, p.id, p.state, p.counted ? "yes" : "no", stateText(p.scope), resultText(p.result)]));
+    t.policies.forEach(function (p) {
+      table.appendChild(row([p.policy, p.id, p.state, p.counted, p.scope, p.result]));
     });
     box.appendChild(table);
-    box.appendChild(el("div", "combined: " + outcomeText(t.outcome)));
-    box.appendChild(el("div", "can be met: " + metText(t.canBeMet)));
-    if (t.alternative) { box.appendChild(el("div", "alternative: " + JSON.stringify(t.alternative))); }
+    box.appendChild(pairs(["combined", "can be met", "alternative"], [t.outcome, t.canBeMet, t.alternative]));
+    return box;
   }
   function render() {
     var text = fUser.value.trim().toLowerCase();
-    var outcome = fOutcome.value, policy = fPolicy.value, state = fState.value;
-    var body = document.getElementById("outcomes-body");
+    var outcomeOk = fieldFilter(fOutcome.value), stateOk = fieldFilter(fState.value), policy = fPolicy.value;
+    var body = byId("outcomes-body");
     body.textContent = "";
     var shown = 0, matched = 0;
-    data.outcomes.forEach(function (r) {
-      var u = users[r.userId], t = data.traces[r.trace];
-      if (!userMatches(u, text)) { return; }
-      if (outcome) {
-        var cannot = r.canBeMet && r.canBeMet.no;
-        if (outcome === "cannotBeMet" ? !cannot : outcomeKey(r.outcome) !== outcome) { return; }
-      }
-      if (policy && !applies(t, policy)) { return; }
+    sorted(cov.outcomes, ostate, function (r, i) { return r[OUT_COLS[i]]; }).forEach(function (r) {
+      if (!matches(text, [r.user, r.name, r.userId])) { return; }
+      if (!outcomeOk(r)) { return; }
+      if (policy && r.applies.indexOf(policy) < 0) { return; }
       matched += 1;
       if (shown >= LIMIT) { return; }
       shown += 1;
-      var tr = row([u.displayName, u.userPrincipalName, u.accountEnabled ? "" : "disabled", r.caseId, r.activated ? "activated" : "at rest", outcomeText(r.outcome), metText(r.canBeMet), r.listedException ? "yes" : "", r.trace.slice(0, 12)]);
-      tr.className = "pick";
-      tr.addEventListener("click", function () { showTrace(r.trace); });
+      var tr = row(OUT_COLS.map(function (c) { return r[c]; }), "pick");
+      tr.addEventListener("click", function () {
+        toggleDetail(tr, function () { return traceTable(r.trace); }, OUT_COLS.length);
+      });
       body.appendChild(tr);
     });
-    document.getElementById("outcomes-count").textContent = matched + " rows match; " + shown + " shown (the CSV holds every row)";
-    var mbody = document.getElementById("matrix-body");
+    byId("outcomes-count").textContent = matched + " rows match; " + shown + " shown (the CSV holds every row)";
+    var mbody = byId("matrix-body");
     mbody.textContent = "";
     var mshown = 0, mmatched = 0;
-    data.matrix.forEach(function (m) {
-      var u = users[m.userId];
-      if (!userMatches(u, text)) { return; }
-      m.cells.forEach(function (c) {
-        if (policy && c.policyId !== policy) { return; }
-        if (state && c.state.state !== state) { return; }
-        mmatched += 1;
-        if (mshown >= LIMIT) { return; }
-        mshown += 1;
-        var p = policies[c.policyId];
-        mbody.appendChild(row([u.displayName, u.userPrincipalName, u.accountEnabled ? "" : "disabled", p.name, p.counted ? "" : p.state + ", not counted", stateText(c.state), stateText(c.atRest), c.activated.activated === "computed" ? stateText(c.activated.state) : c.activated.activated]));
-      });
+    sorted(cov.matrix, mstate, function (r, i) { return r[MAT_COLS[i]]; }).forEach(function (m) {
+      if (!matches(text, [m.user, m.name, m.userId])) { return; }
+      if (policy && m.policyId !== policy) { return; }
+      if (!stateOk(m)) { return; }
+      mmatched += 1;
+      if (mshown >= LIMIT) { return; }
+      mshown += 1;
+      mbody.appendChild(row(MAT_COLS.map(function (c) { return m[c]; })));
     });
-    document.getElementById("matrix-count").textContent = mmatched + " cells match; " + mshown + " shown (the CSV holds every cell)";
+    byId("matrix-count").textContent = mmatched + " cells match; " + mshown + " shown (the CSV holds every cell)";
   }
+  sortable(otable, ostate, render);
+  sortable(mtable, mstate, render);
   [fOutcome, fPolicy, fState].forEach(function (f) { f.addEventListener("change", render); });
   fUser.addEventListener("input", render);
   render();
-})();"#;
+})();"##;
 
 fn table_row(cells: &[String], header: bool) -> String {
     let tag = if header { "th" } else { "td" };
@@ -572,13 +618,253 @@ fn bins_rows(name: &str, b: &Bins) -> String {
     )
 }
 
+/// Standard base64 (RFC 4648) of `bytes`, for the Content-Security-Policy hashes.
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The `sha256-...` source a Content-Security-Policy pins an inline element with: the base64 of
+/// the SHA-256 of the element's exact text.
+pub fn csp_hash(inline: &str) -> String {
+    format!(
+        "sha256-{}",
+        base64(&crate::sha256::digest(inline.as_bytes()))
+    )
+}
+
+/// The Content-Security-Policy meta element: nothing may load, and only the one inline script
+/// and the one inline style the page carries may run, each pinned by its hash.
+pub fn csp_meta(script: &str, style: &str) -> String {
+    format!(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
+         script-src '{}'; style-src '{}'; img-src 'none'; connect-src 'none'; \
+         form-action 'none'; base-uri 'none'\">\n",
+        csp_hash(script),
+        csp_hash(style)
+    )
+}
+
+/// The serde variant name of an enum value: the string itself, or the single key of an
+/// externally tagged object.
+fn variant_key<T: serde::Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(s)) => s,
+        Ok(serde_json::Value::Object(m)) => m.keys().next().cloned().unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The internally tagged `state` of a cell state (`inScope`, `excluded`, ...).
+fn state_key(state: &CellState) -> String {
+    json!(state)["state"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn result_text(r: &TraceResult) -> String {
+    let j = |v: &dyn erased::Ser| v.json();
+    match r {
+        TraceResult::Applies { via, grant } => {
+            format!("applies via {}; grant {}", j(via), j(grant))
+        }
+        TraceResult::DoesNotApply(n) => format!("does not apply: {}", j(n)),
+        TraceResult::NotEvaluated { condition } => format!("not evaluated: {condition}"),
+        TraceResult::NotEvaluatedRead { because } => {
+            format!("not evaluated: read {}", missing_text(because))
+        }
+        TraceResult::Disabled => "disabled".into(),
+    }
+}
+
+/// Object-safe "to compact JSON", so `result_text` can print values of different types.
+mod erased {
+    pub trait Ser {
+        fn json(&self) -> String;
+    }
+    impl<T: serde::Serialize> Ser for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap_or_default()
+        }
+    }
+}
+
+fn can_be_met_text(c: &Option<CanBeMet>) -> String {
+    match can_be_met_parts(c) {
+        (word, detail) if detail.is_empty() => word.to_string(),
+        (word, detail) => format!("{word}: {detail}"),
+    }
+}
+
+/// What the page shows for the coverage view, every cell already rendered to text by this
+/// library. The script filters, sorts and expands these rows; it never derives a value.
+pub fn coverage_view(report: &CoverageReport) -> serde_json::Value {
+    let users: BTreeMap<&str, &UserEntry> =
+        report.users.iter().map(|u| (u.id.as_str(), u)).collect();
+    let policies: BTreeMap<&str, &PolicyEntry> =
+        report.policies.iter().map(|p| (p.id.as_str(), p)).collect();
+    let account = |u: &UserEntry| if u.account_enabled { "" } else { "disabled" };
+    let policy_list: Vec<_> = report
+        .policies
+        .iter()
+        .map(|p| {
+            let state = json!(p.state).as_str().unwrap_or_default().to_string();
+            let label = if p.counted {
+                format!("{} ({})", p.name, p.id)
+            } else {
+                format!("{} ({}) [{state}, not counted]", p.name, p.id)
+            };
+            json!({"id": p.id, "label": label})
+        })
+        .collect();
+    let outcomes: Vec<_> = report
+        .outcomes
+        .iter()
+        .filter_map(|r| {
+            let u = users.get(r.user_id.as_str())?;
+            let trace = report.traces.get(&r.trace);
+            let applies: Vec<&str> = trace
+                .map(|t| {
+                    t.policies
+                        .iter()
+                        .filter(|p| matches!(p.result, TraceResult::Applies { .. }))
+                        .map(|p| p.id.as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let detail = not_evaluated_text(&r.outcome);
+            let outcome = if detail.is_empty() {
+                outcome_text(&r.outcome).to_string()
+            } else {
+                format!("{}: {detail}", outcome_text(&r.outcome))
+            };
+            let (met, _) = can_be_met_parts(&r.can_be_met);
+            Some(json!({
+                "userId": u.id,
+                "user": u.display_name,
+                "name": u.user_principal_name,
+                "account": account(u),
+                "caseId": r.case_id,
+                "row": if r.activated { "activated" } else { "at rest" },
+                "outcome": outcome,
+                "outcomeKey": variant_key(&r.outcome),
+                "canBeMet": met,
+                "canBeMetDetail": can_be_met_text(&r.can_be_met),
+                "listedException": if r.listed_exception { "yes" } else { "" },
+                "trace": r.trace,
+                "traceShort": r.trace.chars().take(12).collect::<String>(),
+                "applies": applies,
+            }))
+        })
+        .collect();
+    let policies = &policies;
+    let matrix: Vec<_> = report
+        .users
+        .iter()
+        .zip(&report.matrix)
+        .flat_map(|(u, row)| {
+            row.cells.iter().filter_map(move |c| {
+                let p = policies.get(c.policy_id.as_str())?;
+                let state = json!(p.state).as_str().unwrap_or_default().to_string();
+                Some(json!({
+                    "userId": u.id,
+                    "user": u.display_name,
+                    "name": u.user_principal_name,
+                    "account": account(u),
+                    "policyId": p.id,
+                    "policy": p.name,
+                    "column": if p.counted { String::new() } else { format!("{state}, not counted") },
+                    "stateKey": state_key(&c.state),
+                    "state": describe(&c.state),
+                    "atRest": describe(&c.at_rest),
+                    "activated": activation_text(&c.activated),
+                }))
+            })
+        })
+        .collect();
+    let traces: serde_json::Map<String, serde_json::Value> = report
+        .traces
+        .iter()
+        .map(|(key, t)| {
+            let mut list: Vec<&TraceEntry> = t.policies.iter().collect();
+            list.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+            let policies: Vec<_> = list
+                .iter()
+                .map(|p| {
+                    json!({
+                        "policy": p.name,
+                        "id": p.id,
+                        "state": json!(p.state).as_str().unwrap_or_default(),
+                        "counted": if p.counted { "yes" } else { "no" },
+                        "scope": p.scope.as_ref().map(describe).unwrap_or_default(),
+                        "result": result_text(&p.result),
+                    })
+                })
+                .collect();
+            let detail = not_evaluated_text(&t.outcome);
+            let outcome = if detail.is_empty() {
+                outcome_text(&t.outcome).to_string()
+            } else {
+                format!("{}: {detail}", outcome_text(&t.outcome))
+            };
+            (
+                key.clone(),
+                json!({
+                    "combination": t.combination,
+                    "policies": policies,
+                    "outcome": outcome,
+                    "canBeMet": can_be_met_text(&t.can_be_met),
+                    "alternative": alternative_text(&t.alternative),
+                }),
+            )
+        })
+        .collect();
+    json!({
+        "policies": policy_list,
+        "outcomes": outcomes,
+        "matrix": matrix,
+        "traces": traces,
+    })
+}
+
 /// The self-contained HTML report: header counts, bins, a client-side filter and the traces.
 pub fn report_html(report: &CoverageReport) -> String {
+    report_page(report, None)
+}
+
+/// The coverage HTML report with the rehearsal section first, right after `<body>`.
+pub fn report_html_with_rehearsal(
+    coverage: &CoverageReport,
+    rehearsal: &RehearsalReport,
+) -> String {
+    report_page(coverage, Some(rehearsal))
+}
+
+fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> String {
     let h = &report.header;
     let mut s = String::new();
     s.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
-    s.push_str("<title>Conditional Access coverage</title>\n");
+    s.push_str(&csp_meta(SCRIPT, STYLE));
+    s.push_str("<title>Pachinko \u{2014} CA Rehearsal</title>\n");
     s.push_str(&format!("<style>{STYLE}</style>\n</head>\n<body>\n"));
+    if let Some(r) = rehearsal {
+        s.push_str(&rehearsal_html_section(r));
+    }
     s.push_str("<h1>Conditional Access coverage</h1>\n");
     s.push_str(&format!(
         "<p>Schema version {}.</p>\n",
@@ -679,46 +965,126 @@ pub fn report_html(report: &CoverageReport) -> String {
         }
         s.push_str("</table>\n");
     }
+    // The outcome and state option values carry this library's serde names, so the script
+    // compares them to the view rows' keys as opaque strings.
+    let outcome_options: Vec<(String, &str)> = [
+        PairOutcome::Blocked,
+        PairOutcome::MfaPlusDevice,
+        PairOutcome::MfaOnly,
+        PairOutcome::DeviceOnly,
+        PairOutcome::NothingRequired,
+    ]
+    .iter()
+    .map(|o| (format!("outcomeKey={}", variant_key(o)), outcome_text(o)))
+    .chain(std::iter::once((
+        format!(
+            "outcomeKey={}|{}",
+            variant_key(&PairOutcome::NotEvaluated {
+                policy_id: String::new(),
+                condition: String::new(),
+            }),
+            variant_key(&PairOutcome::NotEvaluatedRead {
+                policy_id: String::new(),
+                because: Missing::Users,
+            })
+        ),
+        "not evaluated",
+    )))
+    .collect();
+    let state_options: Vec<(String, &str)> = [
+        (
+            CellState::InScope {
+                via: ScopePath::AllUsers,
+            },
+            "in scope",
+        ),
+        (
+            CellState::Excluded {
+                via: ScopePath::AllUsers,
+                listed_exception: false,
+                included_via: None,
+            },
+            "excluded",
+        ),
+        (CellState::NotInScope, "not in scope"),
+        (
+            CellState::InScopeWhenActivated {
+                role_id: String::new(),
+                role_name: String::new(),
+            },
+            "in scope only when activated",
+        ),
+        (
+            CellState::NotEvaluated {
+                because: Missing::Users,
+            },
+            "not evaluated",
+        ),
+    ]
+    .iter()
+    .map(|(st, text)| (format!("stateKey={}", state_key(st)), *text))
+    .collect();
+    s.push_str("<h2>Filter</h2>\n<div class=\"filters\">");
+    s.push_str(&select("f-outcome", "outcome", &outcome_options, true));
     s.push_str(
-        "<h2>Filter</h2>\n<div class=\"filters\">\
-         <label>outcome <select id=\"f-outcome\"><option value=\"\">any</option>\
-         <option value=\"blocked\">blocked</option>\
-         <option value=\"mfaPlusDevice\">MFA plus device</option>\
-         <option value=\"mfaOnly\">MFA only</option>\
-         <option value=\"deviceOnly\">device only</option>\
-         <option value=\"nothingRequired\">nothing required</option>\
-         <option value=\"notEvaluated\">not evaluated</option>\
-         <option value=\"cannotBeMet\">required, but this case cannot meet it</option>\
-         </select></label>\
-         <label>policy <select id=\"f-policy\"><option value=\"\">any</option></select></label>\
-         <label>user <input id=\"f-user\" type=\"search\"></label>\
-         <label>state <select id=\"f-state\"><option value=\"\">any</option>\
-         <option value=\"inScope\">in scope</option>\
-         <option value=\"excluded\">excluded</option>\
-         <option value=\"notInScope\">not in scope</option>\
-         <option value=\"inScopeWhenActivated\">in scope only when activated</option>\
-         <option value=\"notEvaluated\">not evaluated</option>\
-         </select></label></div>\n",
+        "<label>policy <select id=\"f-policy\"><option value=\"\">any</option></select></label>\
+         <label>user <input id=\"f-user\" type=\"search\"></label>",
+    );
+    s.push_str(&select("f-state", "state", &state_options, false));
+    s.push_str("</div>\n");
+    s.push_str(
+        "<noscript><p>The two tables below are drawn by the page's script; with scripts off, \
+         outcomes.csv and matrix.csv hold every row.</p></noscript>\n",
     );
     s.push_str(
-        "<h2>Users x cases</h2>\n<p id=\"outcomes-count\"></p>\n<table>\n<thead><tr>\
+        "<h2>Users x cases</h2>\n<p id=\"outcomes-count\"></p>\n<p>Click a column to sort, a \
+         row to open its trace.</p>\n<table id=\"outcomes-table\">\n<thead><tr>\
          <th>user</th><th>sign-in name</th><th>account</th><th>case</th><th>row</th>\
          <th>outcome</th><th>can be met</th><th>listed exception</th><th>trace</th>\
-         </tr></thead>\n<tbody id=\"outcomes-body\"></tbody>\n</table>\n\
-         <h2>Trace</h2>\n<div id=\"trace\">Select a row to see its trace.</div>\n",
+         </tr></thead>\n<tbody id=\"outcomes-body\"></tbody>\n</table>\n",
     );
     s.push_str(
-        "<h2>Users x policies</h2>\n<p id=\"matrix-count\"></p>\n<table>\n<thead><tr>\
+        "<h2>Users x policies</h2>\n<p id=\"matrix-count\"></p>\n<table id=\"matrix-table\">\n\
+         <thead><tr>\
          <th>user</th><th>sign-in name</th><th>account</th><th>policy</th><th>column</th>\
          <th>state</th><th>at rest</th><th>activated</th>\
          </tr></thead>\n<tbody id=\"matrix-body\"></tbody>\n</table>\n",
     );
-    let data = serde_json::to_string(report).unwrap_or_else(|_| "{}".into());
-    s.push_str("<script type=\"application/json\" id=\"report-data\">");
-    s.push_str(&script_json(&data));
-    s.push_str("</script>\n<script>\n");
+    // The data: report.json as the command line writes it, and the coverage view, each in a
+    // non-executable JSON script element, escaped so no value can close the element.
+    if let Some(r) = rehearsal {
+        let data = serde_json::to_string(r).unwrap_or_else(|_| "{}".into());
+        s.push_str("<script type=\"application/json\" id=\"report-data\">");
+        s.push_str(&script_json(&data));
+        s.push_str("</script>\n");
+    }
+    let view = coverage_view(report).to_string();
+    s.push_str("<script type=\"application/json\" id=\"coverage-data\">");
+    s.push_str(&script_json(&view));
+    s.push_str("</script>\n<script>");
     s.push_str(SCRIPT);
-    s.push_str("\n</script>\n</body>\n</html>\n");
+    s.push_str("</script>\n</body>\n</html>\n");
+    s
+}
+
+/// A filter select whose option values are already `field=value`; `cannot` adds the
+/// "required, but this case cannot meet it" option, keyed on the can-be-met word.
+fn select(id: &str, label: &str, options: &[(String, &str)], cannot: bool) -> String {
+    let mut s = format!("<label>{label} <select id=\"{id}\"><option value=\"\">any</option>");
+    for (value, text) in options {
+        s.push_str(&format!(
+            "<option value=\"{}\">{}</option>",
+            html_escape(value),
+            html_escape(text)
+        ));
+    }
+    if cannot {
+        s.push_str(&format!(
+            "<option value=\"{}\">required, but this case cannot meet it</option>",
+            html_escape(&format!("canBeMet={MET_NO}"))
+        ));
+    }
+    s.push_str("</select></label>");
     s
 }
 
@@ -912,31 +1278,24 @@ pub fn rehearsal_html_section(report: &RehearsalReport) -> String {
         ));
     }
     s.push_str("</table>\n");
-    s.push_str("<h2>Groups</h2>\n<table>\n");
+    s.push_str(
+        "<h2>Groups</h2>\n<div class=\"filters\">\
+         <label>policy <select id=\"g-policy\"><option value=\"\">any</option></select></label>\
+         <label>user <input id=\"g-user\" type=\"search\"></label>\
+         <label>explanation <select id=\"g-explanation\"><option value=\"\">any</option>\
+         </select></label></div>\n<p id=\"groups-count\"></p>\n\
+         <p>Click a column to sort, a row to open it.</p>\n\
+         <table id=\"groups-table\">\n<thead>",
+    );
     let mut header: Vec<String> = GROUPS_CSV_HEADER.iter().map(|s| s.to_string()).collect();
     header.push("fix".into());
     s.push_str(&table_row(&header, true));
+    s.push_str("</thead>\n<tbody id=\"groups-body\">\n");
     for g in &report.groups {
         s.push_str(&table_row(&group_fields(g), false));
     }
-    s.push_str("</table>\n");
+    s.push_str("</tbody>\n</table>\n");
     s
-}
-
-/// The coverage HTML report with the rehearsal section first, right after `<body>`.
-pub fn report_html_with_rehearsal(
-    coverage: &CoverageReport,
-    rehearsal: &RehearsalReport,
-) -> String {
-    let html = report_html(coverage);
-    let section = rehearsal_html_section(rehearsal);
-    match html.find("<body>\n") {
-        Some(i) => {
-            let at = i + "<body>\n".len();
-            format!("{}{}{}", &html[..at], section, &html[at..])
-        }
-        None => html,
-    }
 }
 
 #[cfg(test)]

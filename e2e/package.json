@@ -1,0 +1,9 @@
+{
+  "name": "ca-rehearsal-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Headless check of report.html from file:// with scripts on and off. Runs on the build machine only.",
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}
