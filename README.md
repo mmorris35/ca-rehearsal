@@ -225,6 +225,27 @@ memberships: treat it as sensitive directory data.
 Sources and decisions: [docs/p5a-notes.md](docs/p5a-notes.md),
 [docs/p5b-notes.md](docs/p5b-notes.md) and [docs/p3-notes.md](docs/p3-notes.md).
 
+## Reading the report
+
+report.html is one self-contained page: no server, no network, nothing loaded from outside it,
+and it displays only. Every number, outcome, cause and count on it was computed by the library;
+the page's script filters, sorts and expands those rows and never derives a value. A
+Content-Security-Policy pins the one inline script and the one inline style by hash. With
+scripts off, the static tables still render, and the CSV files hold every row.
+
+- **Headline and counts**: the readiness verdict as the command line prints it, the days of data,
+  and the groups by explanation (unexplained or ambiguous, fix-first, intended).
+- **Report-only policies**: one line per policy, with its groups and would-block and
+  would-challenge counts.
+- **Groups**: one row per would-block or would-challenge group (the same rows as groups.csv).
+  Filter by policy, user or explanation; click a column to sort; click a row to open it as a
+  name/value list.
+- **Users x cases**: one row per user and case (outcomes.csv). Filter by outcome, policy, user
+  or "required, but this case cannot meet it"; click a column to sort; click a row to open its
+  trace: every policy's scope and result for that sign-in, then the combined outcome.
+- **Users x policies**: one row per user and policy cell (matrix.csv), filtered by the same
+  user and policy fields and by cell state.
+
 ## Neutral-name gate
 
 CI refuses a fixed list of names in the tree, the commit messages and the pull request text (`ci/neutral_names.py`). The list is stored as SHA-256 hashes in `ci/denylist.sha256`. That keeps the names out of the plain text; it is not secret, because a short word is easy to recover from its hash.
