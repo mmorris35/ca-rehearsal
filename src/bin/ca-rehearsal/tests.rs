@@ -116,7 +116,7 @@ impl Pages {
 }
 
 impl GraphApi for Pages {
-    fn get(&mut self, url: &str) -> Result<HttpResponse, NetworkError> {
+    fn get(&mut self, url: &str, _prefer: Option<&str>) -> Result<HttpResponse, NetworkError> {
         Ok(self.answer(url))
     }
 }
@@ -132,6 +132,8 @@ struct FakeNet {
     forms: Vec<Vec<(String, String)>>,
     /// Every GET: its URL and the Authorization header it carried.
     gets: Vec<(String, Option<String>)>,
+    /// Every GET's Prefer header, in the same order as `gets`.
+    prefers: Vec<Option<String>>,
 }
 
 impl FakeNet {
@@ -143,6 +145,7 @@ impl FakeNet {
             posts: Vec::new(),
             forms: Vec::new(),
             gets: Vec::new(),
+            prefers: Vec::new(),
         }
     }
 }
@@ -156,9 +159,11 @@ impl Transport for FakeNet {
         &mut self,
         url: &str,
         token: Option<&AccessToken>,
+        prefer: Option<&str>,
     ) -> Result<HttpResponse, NetworkError> {
         self.gets
             .push((url.to_string(), token.map(AccessToken::bearer)));
+        self.prefers.push(prefer.map(str::to_string));
         Ok(self.pages.answer(url))
     }
 
@@ -207,7 +212,14 @@ impl Clock for FakeClock {
     fn sleep(&mut self, seconds: u64) {
         self.sleeps.push(seconds);
     }
+
+    fn now_unix_seconds(&mut self) -> u64 {
+        FAKE_NOW
+    }
 }
+
+/// The fake clocks' time: 2026-12-14T12:00:00Z.
+const FAKE_NOW: u64 = 1_797_249_600;
 
 struct Run {
     code: i32,
@@ -279,7 +291,7 @@ fn run_live(net: &mut FakeNet, limits: Limits, out: &Path) -> Run {
 }
 
 fn report_of(raw: &RawSnapshot) -> CoverageReport {
-    analyse(raw, &[], &limits()).unwrap()
+    analyse(raw, &[], &limits()).unwrap().coverage
 }
 
 fn cell<'a>(r: &'a CoverageReport, user: &str, policy: &str) -> &'a CellState {
@@ -339,6 +351,7 @@ fn paging_follows_next_link_to_the_end() {
         USERS,
         first.clone(),
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Complete);
@@ -375,7 +388,7 @@ fn page_cap_marks_the_read_partial_and_the_cells_not_evaluated() {
         ..limits()
     };
     let mut clock = FakeClock::default();
-    let read = collect(&mut pages, &mut clock, &cloud, &capped).unwrap();
+    let read = collect(&mut pages, &mut clock, &cloud, &capped, 7).unwrap();
     assert!(
         !pages.requested.contains(&rest),
         "the capped page was requested"
@@ -387,7 +400,7 @@ fn page_cap_marks_the_read_partial_and_the_cells_not_evaluated() {
         .unwrap();
     assert_eq!(group_read.status, ReadStatus::Partial);
     assert_eq!(group_read.stop, Some(ReadStop::PageCap { pages: 1 }));
-    let report = analyse(&read, &[], &capped).unwrap();
+    let report = analyse(&read, &[], &capped).unwrap().coverage;
     // U1 is not in the page that was read; the group might still hold them: not evaluated.
     assert_eq!(
         cell(&report, U1, P1),
@@ -436,6 +449,7 @@ fn off_host_next_link_is_refused_without_a_request() {
             USERS,
             first.clone(),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(read.status, ReadStatus::Partial, "{link}");
@@ -485,6 +499,7 @@ fn one_throttle_then_success_completes_the_read() {
         USERS,
         first,
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Complete);
@@ -512,6 +527,7 @@ fn repeated_throttling_marks_the_read_partial() {
         USERS,
         first,
         true,
+        None,
     )
     .unwrap();
     let max = limits().max_retries;
@@ -538,6 +554,7 @@ fn repeated_throttling_marks_the_read_partial() {
         "policies",
         only,
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Partial);
@@ -558,6 +575,7 @@ fn repeated_throttling_marks_the_read_partial() {
         "namedLocations",
         url,
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Partial);
@@ -911,7 +929,7 @@ fn exception_list_marks_listed_exceptions_in_both_modes() {
     );
     let raw = fixture();
     assert_eq!(report_of(&raw).header.pairs_with_listed_exception, 0);
-    let listed = analyse(&raw, &[G1.to_string()], &limits()).unwrap();
+    let listed = analyse(&raw, &[G1.to_string()], &limits()).unwrap().coverage;
     assert!(listed.header.pairs_with_listed_exception > 0);
     // Through the command line, live and replay.
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay-exceptions.txt");
@@ -1252,6 +1270,10 @@ impl Clock for ShortClock {
     fn sleep(&mut self, seconds: u64) {
         self.sleeps.push(seconds);
         std::thread::sleep(Duration::from_millis(20));
+    }
+
+    fn now_unix_seconds(&mut self) -> u64 {
+        FAKE_NOW
     }
 }
 

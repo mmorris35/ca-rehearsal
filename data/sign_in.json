@@ -31,6 +31,13 @@
       "why": "the name and the transitive and direct members of every group a policy names"
     },
     {
+      "permission": "AuditLog.Read.All",
+      "reads": [
+        "signIns"
+      ],
+      "why": "the sign-ins of the last days, with the Conditional Access results of each (the rehearsal view)"
+    },
+    {
       "permission": "RoleManagement.Read.Directory",
       "reads": [
         "roleDefinitions",

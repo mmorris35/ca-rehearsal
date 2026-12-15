@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-ca-rehearsal: read-only Conditional Access coverage report
+ca-rehearsal: read-only Conditional Access rehearsal and coverage report
 
 Usage:
   ca-rehearsal coverage --out <folder> [--tenant <tenant>] [--cloud <cloud>] [--device-code]
@@ -15,8 +15,10 @@ Usage:
   ca-rehearsal --help
 
 coverage   signs you in with your own account (a browser on this computer, or --device-code),
-           reads the tenant from Microsoft Graph with read-only delegated permissions, and
-           writes the report to <folder>. No app registration is needed.
+           reads the tenant and its recent sign-ins from Microsoft Graph with read-only
+           delegated permissions, and writes the reports to <folder>: the rehearsal view
+           (what each report-only policy would have blocked, grouped by cause, and whether it
+           is ready to enforce) and the coverage view. No app registration is needed.
 replay     re-runs the analysis from the snapshot.json in <snapshot-folder>, with no network.
 
 --tenant       your tenant id or domain name (default: organizations).

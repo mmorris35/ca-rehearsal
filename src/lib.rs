@@ -7,8 +7,9 @@
 //! - coverage ([`coverage::coverage`]): every user against every policy (the users x policies
 //!   matrix) and against every sign-in case (the users x cases outcome map), with a trace per
 //!   pair; [`report`] builds the CSV, JSON and HTML forms as strings;
-//! - rehearsal (planned): the sign-ins a report-only policy would block, grouped by cause and
-//!   fix, with a "ready to enforce" verdict.
+//! - rehearsal ([`rehearsal::rehearsal`]): the sign-ins a report-only policy would block or
+//!   challenge, grouped by what they share, each group explained by a row of the cause table
+//!   (`data/causes.toml`), with the headline "ready to enforce: yes/no" and its counts.
 //!
 //! The matcher underneath both views:
 //! - [`requires_mfa_on_every_sign_in`] answers, per policy, whether it requires MFA on every
@@ -20,11 +21,13 @@
 //! never counted as covered.
 
 pub mod cases;
+pub mod causes;
 pub mod coverage;
 pub mod device_filter;
 pub mod gate;
 pub mod mfa;
 pub mod policy;
+pub mod rehearsal;
 pub mod report;
 pub mod sha256;
 pub mod signin;
@@ -33,6 +36,8 @@ pub mod strength;
 pub use cases::{default_cases, parse_cases, tenant_cases, CaseSpec, NetworkKind, TooManyCases};
 pub use coverage::{coverage, CoverageReport, TenantSnapshot};
 
+pub use causes::{default_causes, parse_causes, Cause, CausesError, OutcomeKind};
+pub use rehearsal::{rehearsal, FieldTable, RehearsalError, RehearsalReport, Settings, Verdict};
 pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
 pub use signin::{
@@ -42,13 +47,14 @@ pub use signin::{
 };
 pub use strength::{AuthenticationStrengthPolicy, StrengthCatalog};
 
-/// The report schema version this library writes. 1 is the first coverage report schema.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The report schema version this library writes. 1 was the first coverage report schema; 2
+/// adds the rehearsal report (report.json, groups.csv).
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn schema_version_is_one() {
-        assert_eq!(super::SCHEMA_VERSION, 1);
+    fn schema_version_is_two() {
+        assert_eq!(super::SCHEMA_VERSION, 2);
     }
 }

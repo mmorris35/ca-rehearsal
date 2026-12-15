@@ -1,0 +1,29 @@
+{
+  "_source": "The optional columns of the rehearsal group key (src/rehearsal.rs). A column with read = true is read from the named top-level sign-in property; a column with read = false is shown as 'not read' in every report, never guessed. Each row says what Microsoft's documentation confirmed at build time (docs/p3-notes.md, 'Context7 calls').",
+  "columns": [
+    {
+      "column": "signInRisk",
+      "read": true,
+      "field": "riskLevelDuringSignIn",
+      "note": "v1.0 signIn.riskLevelDuringSignIn: none, low, medium, high, hidden (tenants without Microsoft Entra ID Protection) or unknownFutureValue."
+    },
+    {
+      "column": "userRisk",
+      "read": true,
+      "field": "riskLevelAggregated",
+      "note": "v1.0 signIn.riskLevelAggregated: the same values as riskLevelDuringSignIn."
+    },
+    {
+      "column": "compliantNetwork",
+      "read": false,
+      "field": null,
+      "note": "No v1.0 signIn property marks traffic through the compliant network, and the beta property was not confirmed at build time. Not read."
+    },
+    {
+      "column": "namedLocation",
+      "read": false,
+      "field": null,
+      "note": "The named-location result (beta networkLocationDetail) exists in the beta changelog, but its properties were not confirmed at build time. Not read."
+    }
+  ]
+}

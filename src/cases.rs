@@ -153,7 +153,7 @@ pub fn parse_cases(text: &str) -> Result<Vec<CaseSpec>, CasesError> {
 }
 
 /// The line without a `#` comment (a `#` inside a quoted value is kept).
-fn strip_comment(line: &str) -> &str {
+pub(crate) fn strip_comment(line: &str) -> &str {
     let mut quoted = false;
     for (i, c) in line.char_indices() {
         match c {
@@ -165,7 +165,7 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-fn parse_string(s: &str) -> Result<String, String> {
+pub(crate) fn parse_string(s: &str) -> Result<String, String> {
     let inner = s
         .strip_prefix('"')
         .and_then(|r| r.strip_suffix('"'))
@@ -179,7 +179,7 @@ fn parse_string(s: &str) -> Result<String, String> {
     Ok(inner.to_string())
 }
 
-fn parse_value(s: &str) -> Result<Vec<String>, String> {
+pub(crate) fn parse_value(s: &str) -> Result<Vec<String>, String> {
     if let Some(inner) = s.strip_prefix('[') {
         let inner = inner
             .strip_suffix(']')

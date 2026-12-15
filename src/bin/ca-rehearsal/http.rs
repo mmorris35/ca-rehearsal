@@ -42,9 +42,14 @@ impl fmt::Debug for AccessToken {
 /// Sends requests. Implemented over the network by [`UreqTransport`], and by recorded responses
 /// in the tests.
 pub trait Transport {
-    /// A GET, with the token in the Authorization header when one is given.
-    fn get(&mut self, url: &str, token: Option<&AccessToken>)
-        -> Result<HttpResponse, NetworkError>;
+    /// A GET, with the token in the Authorization header when one is given, and a `Prefer`
+    /// header when one is given.
+    fn get(
+        &mut self,
+        url: &str,
+        token: Option<&AccessToken>,
+        prefer: Option<&str>,
+    ) -> Result<HttpResponse, NetworkError>;
     /// A POST of an `application/x-www-form-urlencoded` body (sign-in only, never a token).
     fn post_form(&mut self, url: &str, form: &[(&str, &str)])
         -> Result<HttpResponse, NetworkError>;
@@ -53,6 +58,8 @@ pub trait Transport {
 /// Waits. The tests record the waits instead.
 pub trait Clock {
     fn sleep(&mut self, seconds: u64);
+    /// The current time as seconds since 1970-01-01T00:00:00Z.
+    fn now_unix_seconds(&mut self) -> u64;
 }
 
 pub struct SystemClock;
@@ -60,6 +67,13 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn sleep(&mut self, seconds: u64) {
         std::thread::sleep(Duration::from_secs(seconds));
+    }
+
+    fn now_unix_seconds(&mut self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
     }
 }
 
@@ -108,10 +122,14 @@ impl Transport for UreqTransport {
         &mut self,
         url: &str,
         token: Option<&AccessToken>,
+        prefer: Option<&str>,
     ) -> Result<HttpResponse, NetworkError> {
         let mut request = self.agent.get(url).set("Accept", "application/json");
         if let Some(t) = token {
             request = request.set("Authorization", &t.bearer());
+        }
+        if let Some(p) = prefer {
+            request = request.set("Prefer", p);
         }
         convert(request.call())
     }
