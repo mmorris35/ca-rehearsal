@@ -791,10 +791,18 @@ fn replay_gives_the_same_files_as_the_live_run() {
         .all(|u| u.starts_with("https://login.microsoftonline.com/tenant.example.test/")));
     let live_raw: RawSnapshot =
         serde_json::from_str(&fs::read_to_string(live.join("snapshot.json")).unwrap()).unwrap();
+    // The live run also reads the sign-ins (a read the P5 fixture does not hold, so the fake
+    // network answers 404 and the read is unavailable); every other read is exactly the
+    // committed pages.
+    let mut without_sign_ins = live_raw.clone();
+    without_sign_ins.reads.retain(|r| r.key != SIGN_INS);
     assert_eq!(
-        live_raw, raw,
+        without_sign_ins, raw,
         "the live run read exactly the committed pages"
     );
+    let sign_ins = live_raw.reads.iter().find(|r| r.key == SIGN_INS).unwrap();
+    assert_eq!(sign_ins.status, ReadStatus::Unavailable);
+    assert!(run.out.contains("ready to enforce: not decided ("), "{}", run.out);
 
     let replayed = temp_dir("replay");
     let mut idle = FakeNet::new(Pages::default());
@@ -891,7 +899,7 @@ fn unix_folder_is_0700_and_files_are_0600() {
     assert_eq!(run_live(&mut net, limits(), &out).code, 0);
     assert_eq!(mode(&out), 0o700);
     let written = files(&out);
-    assert_eq!(written.len(), 5);
+    assert_eq!(written.len(), 7, "snapshot, 3 CSV, 2 JSON, 1 HTML");
     for (path, _) in &written {
         assert_eq!(mode(path), 0o600, "{}", path.display());
     }
@@ -932,7 +940,9 @@ fn exception_list_marks_listed_exceptions_in_both_modes() {
     );
     let raw = fixture();
     assert_eq!(report_of(&raw).header.pairs_with_listed_exception, 0);
-    let listed = analyse(&raw, &[G1.to_string()], &limits()).unwrap().coverage;
+    let listed = analyse(&raw, &[G1.to_string()], &limits())
+        .unwrap()
+        .coverage;
     assert!(listed.header.pairs_with_listed_exception > 0);
     // Through the command line, live and replay.
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay-exceptions.txt");
@@ -1155,7 +1165,7 @@ fn clouds_are_data_and_hosts_match_exactly() {
     assert!(!us.graph_url_allowed("https://graph.microsoft.com/v1.0/users"));
     assert_eq!(
         crate::auth::scope(&us),
-        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/User.Read.All https://dod-graph.microsoft.us/GroupMember.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
+        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/User.Read.All https://dod-graph.microsoft.us/GroupMember.Read.All https://dod-graph.microsoft.us/AuditLog.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
     );
 }
 
@@ -1593,6 +1603,7 @@ fn scope_list_equals_the_data_list_and_covers_every_read() {
             "Policy.Read.All",
             "User.Read.All",
             "GroupMember.Read.All",
+            "AuditLog.Read.All",
             "RoleManagement.Read.Directory"
         ]
     );
@@ -1786,7 +1797,10 @@ fn the_rehearsal_fixture_is_not_ready() {
 #[test]
 fn a_snapshot_without_sign_ins_is_not_decided() {
     let a = analyse(&fixture(), &[], &limits()).unwrap();
-    assert_eq!(a.rehearsal.readiness.verdict, ca_rehearsal::Verdict::NotDecided);
+    assert_eq!(
+        a.rehearsal.readiness.verdict,
+        ca_rehearsal::Verdict::NotDecided
+    );
     assert_eq!(a.rehearsal.readiness.sign_ins_read, ReadStatus::Unavailable);
     assert_eq!(a.rehearsal.sign_ins, 0);
 }
@@ -1801,5 +1815,8 @@ fn a_hidden_result_is_refused() {
         json!("unknownFutureValue");
     let err = analyse(&raw, &[], &limits()).unwrap_err().to_string();
     assert!(err.starts_with("rehearsal: sign-in "), "{err}");
-    assert!(err.contains("Prefer: include-unknown-enum-members"), "{err}");
+    assert!(
+        err.contains("Prefer: include-unknown-enum-members"),
+        "{err}"
+    );
 }

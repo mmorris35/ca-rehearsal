@@ -101,10 +101,17 @@ fn only_failure_and_interrupted_count() {
         if counts {
             let g = &r.groups[0];
             assert_eq!(g.sign_ins, 7);
-            assert_eq!(g.would_block, if result == "reportOnlyFailure" { 7 } else { 0 });
+            assert_eq!(
+                g.would_block,
+                if result == "reportOnlyFailure" { 7 } else { 0 }
+            );
             assert_eq!(
                 g.would_challenge,
-                if result == "reportOnlyInterrupted" { 7 } else { 0 }
+                if result == "reportOnlyInterrupted" {
+                    7
+                } else {
+                    0
+                }
             );
         }
     }
@@ -132,7 +139,10 @@ fn unknown_future_value_is_refused_by_name() {
         }
     );
     let text = err.to_string();
-    assert!(text.contains("Prefer: include-unknown-enum-members"), "{text}");
+    assert!(
+        text.contains("Prefer: include-unknown-enum-members"),
+        "{text}"
+    );
     assert!(text.contains("fetched without"), "{text}");
 }
 
@@ -147,19 +157,53 @@ fn identical_sign_ins_merge_and_one_field_splits() {
     assert_eq!(r.groups[0].first_seen, "2026-12-01T10:00:00Z");
     assert_eq!(r.groups[0].last_seen, "2026-12-07T10:00:00Z");
 
-    let variants: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
-        ("policy", Box::new(|v| v["appliedConditionalAccessPolicies"][0]["id"] = json!(P_LEGACY))),
-        ("user", Box::new(|v| v["userId"] = json!("00000000-0000-4000-8000-0000000000a2"))),
-        ("app", Box::new(|v| v["appId"] = json!("00000000-0000-4000-8000-000000000e02"))),
-        ("clientAppUsed", Box::new(|v| v["clientAppUsed"] = json!("Mobile Apps and Desktop clients"))),
-        ("interactive", Box::new(|v| v["isInteractive"] = json!(false))),
-        ("device compliant", Box::new(|v| v["deviceDetail"]["isCompliant"] = json!(true))),
-        ("device managed", Box::new(|v| v["deviceDetail"]["isManaged"] = json!(true))),
-        ("trust type", Box::new(|v| v["deviceDetail"]["trustType"] = json!("Azure AD joined"))),
-        ("operating system", Box::new(|v| v["deviceDetail"]["operatingSystem"] = json!("MacOs"))),
+    type Change = Box<dyn Fn(&mut Value)>;
+    let variants: Vec<(&str, Change)> = vec![
+        (
+            "policy",
+            Box::new(|v| v["appliedConditionalAccessPolicies"][0]["id"] = json!(P_LEGACY)),
+        ),
+        (
+            "user",
+            Box::new(|v| v["userId"] = json!("00000000-0000-4000-8000-0000000000a2")),
+        ),
+        (
+            "app",
+            Box::new(|v| v["appId"] = json!("00000000-0000-4000-8000-000000000e02")),
+        ),
+        (
+            "clientAppUsed",
+            Box::new(|v| v["clientAppUsed"] = json!("Mobile Apps and Desktop clients")),
+        ),
+        (
+            "interactive",
+            Box::new(|v| v["isInteractive"] = json!(false)),
+        ),
+        (
+            "device compliant",
+            Box::new(|v| v["deviceDetail"]["isCompliant"] = json!(true)),
+        ),
+        (
+            "device managed",
+            Box::new(|v| v["deviceDetail"]["isManaged"] = json!(true)),
+        ),
+        (
+            "trust type",
+            Box::new(|v| v["deviceDetail"]["trustType"] = json!("Azure AD joined")),
+        ),
+        (
+            "operating system",
+            Box::new(|v| v["deviceDetail"]["operatingSystem"] = json!("MacOs")),
+        ),
         // Check 3 twin (B2): two sign-ins that differ ONLY in the sign-in risk level.
-        ("sign-in risk", Box::new(|v| v["riskLevelDuringSignIn"] = json!("medium"))),
-        ("user risk", Box::new(|v| v["riskLevelAggregated"] = json!("high"))),
+        (
+            "sign-in risk",
+            Box::new(|v| v["riskLevelDuringSignIn"] = json!("medium")),
+        ),
+        (
+            "user risk",
+            Box::new(|v| v["riskLevelAggregated"] = json!("high")),
+        ),
     ];
     for (name, change) in variants {
         let mut s = base.clone();
@@ -168,7 +212,10 @@ fn identical_sign_ins_merge_and_one_field_splits() {
         assert_eq!(r.groups.len(), 2, "a change in {name} must split the group");
         let counts: Vec<usize> = r.groups.iter().map(|g| g.sign_ins).collect();
         assert_eq!(counts.iter().sum::<usize>(), 7, "{name}");
-        assert!(counts.contains(&6) && counts.contains(&1), "{name}: {counts:?}");
+        assert!(
+            counts.contains(&6) && counts.contains(&1),
+            "{name}: {counts:?}"
+        );
     }
     // A column that is not read never splits: two sign-ins that differ only there merge.
     let mut s = base.clone();
@@ -230,8 +277,18 @@ fn two_overlapping_rows(first: &str, second: &str) -> Vec<Cause> {
 #[test]
 fn two_matching_rows_are_ambiguous_regardless_of_order() {
     let s = seven_days("IMAP", P_LEGACY, "reportOnlyFailure");
-    let a = run(&s, ReadStatus::Complete, &two_overlapping_rows("alpha", "beta"), 7);
-    let b = run(&s, ReadStatus::Complete, &two_overlapping_rows("beta", "alpha"), 7);
+    let a = run(
+        &s,
+        ReadStatus::Complete,
+        &two_overlapping_rows("alpha", "beta"),
+        7,
+    );
+    let b = run(
+        &s,
+        ReadStatus::Complete,
+        &two_overlapping_rows("beta", "alpha"),
+        7,
+    );
     for r in [&a, &b] {
         match &r.groups[0].explanation {
             Explanation::Ambiguous { matches } => {
@@ -241,7 +298,10 @@ fn two_matching_rows_are_ambiguous_regardless_of_order() {
             other => panic!("expected ambiguous, got {other:?}"),
         }
         assert_eq!(r.readiness.unexplained_or_ambiguous, 1);
-        assert_eq!(r.readiness.fix_first, 0, "an ambiguous group is not a fix-first group");
+        assert_eq!(
+            r.readiness.fix_first, 0,
+            "an ambiguous group is not a fix-first group"
+        );
         assert_eq!(r.readiness.intended, 0, "nor an intended one");
         assert_eq!(r.readiness.verdict, Verdict::No);
     }
@@ -317,7 +377,13 @@ fn too_few_days_makes_ready_no() {
     // Days of data count every sign-in in the window, not only the counted ones, first to last
     // inclusive, and a window with no sign-ins has 0 days.
     let mut s = s;
-    s.push(sign_in("quiet", 9, "Browser", P_DEVICE, "reportOnlySuccess"));
+    s.push(sign_in(
+        "quiet",
+        9,
+        "Browser",
+        P_DEVICE,
+        "reportOnlySuccess",
+    ));
     assert_eq!(days_of_data(&s), 9);
     assert_eq!(days_of_data(&[]), 0);
 }
@@ -328,9 +394,15 @@ fn a_partial_read_is_not_decided() {
     for status in [ReadStatus::Partial, ReadStatus::Unavailable] {
         let r = run(&s, status, &default_causes(), 7);
         assert_eq!(r.readiness.verdict, Verdict::NotDecided, "{status:?}");
-        assert!(r.readiness.headline().starts_with("ready to enforce: not decided ("));
+        assert!(r
+            .readiness
+            .headline()
+            .starts_with("ready to enforce: not decided ("));
         // The counts are still printed.
-        assert!(r.readiness.headline().contains("days of data 7 of minimum 7"));
+        assert!(r
+            .readiness
+            .headline()
+            .contains("days of data 7 of minimum 7"));
     }
 }
 
@@ -366,12 +438,23 @@ fn unconfirmed_columns_are_not_read() {
     c.field = Some("isThroughGlobalSecureAccess".into());
     let mut s = s;
     s[0]["isThroughGlobalSecureAccess"] = json!(true);
-    let r = rehearsal(&s, ReadStatus::Complete, &policies(), &default_causes(), &table, 7).unwrap();
+    let r = rehearsal(
+        &s,
+        ReadStatus::Complete,
+        &policies(),
+        &default_causes(),
+        &table,
+        7,
+    )
+    .unwrap();
     let mut values: Vec<&Column> = r.groups.iter().map(|g| &g.key.compliant_network).collect();
     values.sort();
     assert_eq!(
         values,
-        [&Column::Read("true".into()), &Column::Read("unknown".into())]
+        [
+            &Column::Read("true".into()),
+            &Column::Read("unknown".into())
+        ]
     );
     assert_eq!(r.not_read.len(), 1);
 }
@@ -390,11 +473,21 @@ fn csv_formula_cell_is_inert_and_html_is_escaped() {
     // The policy name comes from the policies read when it lists the policy; here it does not.
     let mut p = policies();
     p[0].display_name = Some("-Block legacy".into());
-    let r = rehearsal(&s, ReadStatus::Complete, &p, &default_causes(), &FieldTable::from_data(), 7)
-        .unwrap();
+    let r = rehearsal(
+        &s,
+        ReadStatus::Complete,
+        &p,
+        &default_causes(),
+        &FieldTable::from_data(),
+        7,
+    )
+    .unwrap();
     let csv = groups_csv(&r);
     let line = csv.lines().nth(1).unwrap();
-    assert!(line.contains("\"'=HYPERLINK(\"\"http://example.invalid/x\"\")\""), "{line}");
+    assert!(
+        line.contains("\"'=HYPERLINK(\"\"http://example.invalid/x\"\")\""),
+        "{line}"
+    );
     assert!(line.contains(",'-Block legacy,"), "{line}");
     assert!(line.contains(",'+cmd,"), "{line}");
     for cell in line.split(',') {
@@ -434,8 +527,15 @@ fn grouping_is_independent_of_the_input_order() {
         .map(|p| serde_json::from_value(p.clone()).unwrap())
         .collect();
     let go = |s: &[Value]| {
-        let r = rehearsal(s, ReadStatus::Complete, &policies, &default_causes(), &FieldTable::from_data(), 7)
-            .unwrap();
+        let r = rehearsal(
+            s,
+            ReadStatus::Complete,
+            &policies,
+            &default_causes(),
+            &FieldTable::from_data(),
+            7,
+        )
+        .unwrap();
         (groups_csv(&r), rehearsal_json(&r))
     };
     let expected = go(&sign_ins);

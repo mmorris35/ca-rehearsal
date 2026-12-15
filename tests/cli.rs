@@ -142,7 +142,10 @@ fn replay_writes_the_rehearsal_files_that_match_the_goldens() {
         );
     }
     let csv = fs::read_to_string(out.join("groups.csv")).unwrap();
-    assert!(csv.contains("\"'=HYPERLINK(\"\"http://example.invalid/x\"\")\""), "{csv}");
+    assert!(
+        csv.contains("\"'=HYPERLINK(\"\"http://example.invalid/x\"\")\""),
+        "{csv}"
+    );
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
     assert_eq!(json["schemaVersion"], 2);

@@ -75,7 +75,9 @@ pub fn policies(reads: &[RawRead]) -> (Vec<Policy>, ReadStatus) {
 /// unavailable).
 pub fn sign_ins(reads: &[RawRead]) -> (Vec<Value>, ReadStatus) {
     let read = find(reads, SIGN_INS);
-    let values = read.map(|r| items(r).cloned().collect()).unwrap_or_default();
+    let values = read
+        .map(|r| items(r).cloned().collect())
+        .unwrap_or_default();
     (values, status(read))
 }
 

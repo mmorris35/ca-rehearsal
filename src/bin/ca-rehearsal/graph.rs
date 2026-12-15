@@ -221,6 +221,8 @@ fn fetch(
 /// Reads every page of `url`. A collection read follows `@odata.nextLink`; an object read is
 /// one page.
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | paging Microsoft Graph data in your app @odata.nextLink follow entire URL until no nextLink | use the entire @odata.nextLink URL, as an opaque string, for the next page; keep going until a response has no @odata.nextLink; a page may hold zero or more results
+// The eighth argument is the per-read Prefer header; only the sign-ins read sets it.
+#[allow(clippy::too_many_arguments)]
 pub fn read_all(
     api: &mut dyn GraphApi,
     clock: &mut dyn Clock,

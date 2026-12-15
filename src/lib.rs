@@ -37,9 +37,9 @@ pub use cases::{default_cases, parse_cases, tenant_cases, CaseSpec, NetworkKind,
 pub use coverage::{coverage, CoverageReport, TenantSnapshot};
 
 pub use causes::{default_causes, parse_causes, Cause, CausesError, OutcomeKind};
-pub use rehearsal::{rehearsal, FieldTable, RehearsalError, RehearsalReport, Settings, Verdict};
 pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
+pub use rehearsal::{rehearsal, FieldTable, RehearsalError, RehearsalReport, Settings, Verdict};
 pub use signin::{
     evaluate, Account, Alternative, ApplicationSuites, BrowserFamily, CanBeMet, Control,
     DeviceState, EvaluateOptions, Evaluation, ExclusionKind, GrantDemand, NotApplying, Outcome,

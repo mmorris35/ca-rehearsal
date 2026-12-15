@@ -336,7 +336,10 @@ fn write_outputs(
         ("traces.json", traces_json(&report)),
         ("groups.csv", groups_csv(&rehearsal)),
         ("report.json", rehearsal_json(&rehearsal)),
-        ("report.html", report_html_with_rehearsal(&report, &rehearsal)),
+        (
+            "report.html",
+            report_html_with_rehearsal(&report, &rehearsal),
+        ),
     ] {
         output::write(dir, name, &text)?;
     }

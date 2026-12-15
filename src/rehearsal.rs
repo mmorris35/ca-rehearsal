@@ -514,8 +514,12 @@ pub fn rehearsal(
                 client_app_used: text(s, "clientAppUsed"),
                 interactive: s.get("isInteractive").and_then(Value::as_bool),
                 device: DeviceKey {
-                    compliant: device.and_then(|d| d.get("isCompliant")).and_then(Value::as_bool),
-                    managed: device.and_then(|d| d.get("isManaged")).and_then(Value::as_bool),
+                    compliant: device
+                        .and_then(|d| d.get("isCompliant"))
+                        .and_then(Value::as_bool),
+                    managed: device
+                        .and_then(|d| d.get("isManaged"))
+                        .and_then(Value::as_bool),
                     trust_type: device.and_then(|d| text(d, "trustType")),
                     operating_system: device.and_then(|d| text(d, "operatingSystem")),
                 },
@@ -639,7 +643,10 @@ mod tests {
             assert_eq!(civil_from_days(days_from_civil(y, m, d)), (y, m, d));
         }
         assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(day_number("2026-12-15T23:08:37Z"), Some(days_from_civil(2026, 12, 15)));
+        assert_eq!(
+            day_number("2026-12-15T23:08:37Z"),
+            Some(days_from_civil(2026, 12, 15))
+        );
         assert_eq!(day_number("garbage"), None);
     }
 

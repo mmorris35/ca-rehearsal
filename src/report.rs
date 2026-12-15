@@ -722,41 +722,6 @@ pub fn report_html(report: &CoverageReport) -> String {
     s
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formula_guard_twins() {
-        for bad in ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"] {
-            assert!(
-                csv_cell(bad).trim_start_matches('"').starts_with('\''),
-                "{bad:?}"
-            );
-        }
-        for ok in ["1", "a=b", "group x", ""] {
-            assert_eq!(csv_cell(ok), ok);
-        }
-        assert_eq!(csv_cell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
-        assert_eq!(csv_cell("a,b"), "\"a,b\"");
-        assert_eq!(csv_cell("=a,\"b\""), "\"'=a,\"\"b\"\"\"");
-    }
-
-    #[test]
-    fn html_and_script_escape_twins() {
-        assert_eq!(
-            html_escape("<script>alert(1)</script>"),
-            "&lt;script&gt;alert(1)&lt;/script&gt;"
-        );
-        assert_eq!(html_escape("plain"), "plain");
-        let j = script_json("{\"n\":\"</script><img src=x onerror=alert(1)>&\"}");
-        assert!(!j.contains('<') && !j.contains('>') && !j.contains('&'));
-        assert!(j.contains("\\u003c/script\\u003e"));
-        let back: serde_json::Value = serde_json::from_str(&j).unwrap();
-        assert_eq!(back["n"], "</script><img src=x onerror=alert(1)>&");
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The rehearsal view.
 
@@ -903,7 +868,10 @@ pub fn rehearsal_html_section(report: &RehearsalReport) -> String {
     for (k, v) in [
         ("days of data", r.days_of_data as usize),
         ("minimum days", r.minimum_days as usize),
-        ("groups unexplained or ambiguous", r.unexplained_or_ambiguous),
+        (
+            "groups unexplained or ambiguous",
+            r.unexplained_or_ambiguous,
+        ),
         ("groups fix-first", r.fix_first),
         ("groups intended", r.intended),
     ] {
@@ -956,7 +924,10 @@ pub fn rehearsal_html_section(report: &RehearsalReport) -> String {
 }
 
 /// The coverage HTML report with the rehearsal section first, right after `<body>`.
-pub fn report_html_with_rehearsal(coverage: &CoverageReport, rehearsal: &RehearsalReport) -> String {
+pub fn report_html_with_rehearsal(
+    coverage: &CoverageReport,
+    rehearsal: &RehearsalReport,
+) -> String {
     let html = report_html(coverage);
     let section = rehearsal_html_section(rehearsal);
     match html.find("<body>\n") {
@@ -965,5 +936,40 @@ pub fn report_html_with_rehearsal(coverage: &CoverageReport, rehearsal: &Rehears
             format!("{}{}{}", &html[..at], section, &html[at..])
         }
         None => html,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formula_guard_twins() {
+        for bad in ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"] {
+            assert!(
+                csv_cell(bad).trim_start_matches('"').starts_with('\''),
+                "{bad:?}"
+            );
+        }
+        for ok in ["1", "a=b", "group x", ""] {
+            assert_eq!(csv_cell(ok), ok);
+        }
+        assert_eq!(csv_cell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
+        assert_eq!(csv_cell("a,b"), "\"a,b\"");
+        assert_eq!(csv_cell("=a,\"b\""), "\"'=a,\"\"b\"\"\"");
+    }
+
+    #[test]
+    fn html_and_script_escape_twins() {
+        assert_eq!(
+            html_escape("<script>alert(1)</script>"),
+            "&lt;script&gt;alert(1)&lt;/script&gt;"
+        );
+        assert_eq!(html_escape("plain"), "plain");
+        let j = script_json("{\"n\":\"</script><img src=x onerror=alert(1)>&\"}");
+        assert!(!j.contains('<') && !j.contains('>') && !j.contains('&'));
+        assert!(j.contains("\\u003c/script\\u003e"));
+        let back: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(back["n"], "</script><img src=x onerror=alert(1)>&");
     }
 }
