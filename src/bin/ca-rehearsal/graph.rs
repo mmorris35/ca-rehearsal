@@ -26,6 +26,12 @@ pub const ELIGIBLE_ROLES: &str = "roleEligibilityScheduleInstances";
 pub const GROUP: &str = "group:";
 pub const GROUP_TRANSITIVE: &str = "groupTransitiveMembers:";
 pub const GROUP_DIRECT: &str = "groupMembers:";
+pub const SIGN_INS: &str = "signIns";
+
+/// The request header that makes Graph return the report-only results of
+/// appliedConditionalAccessPolicies. Without it they come back as unknownFutureValue.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | appliedConditionalAccessPolicy resource type result enum values reportOnlySuccess reportOnlyFailure reportOnlyNotApplied reportOnlyInterrupted Prefer include-unknown-enum-members header | use the Prefer: include-unknown-enum-members request header to get reportOnlySuccess, reportOnlyFailure, reportOnlyNotApplied and reportOnlyInterrupted
+pub const PREFER_UNKNOWN_ENUMS: &str = "include-unknown-enum-members";
 
 /// Every read, raw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,7 +118,7 @@ pub struct Unauthorized {
 /// Graph GETs. Implemented with the operator's token by [`TokenGraph`], and by recorded pages
 /// in the tests.
 pub trait GraphApi {
-    fn get(&mut self, url: &str) -> Result<HttpResponse, NetworkError>;
+    fn get(&mut self, url: &str, prefer: Option<&str>) -> Result<HttpResponse, NetworkError>;
 }
 
 /// The Graph client with the operator's token. It refuses any URL that is not https on the
@@ -124,13 +130,13 @@ pub struct TokenGraph<'a> {
 }
 
 impl GraphApi for TokenGraph<'_> {
-    fn get(&mut self, url: &str) -> Result<HttpResponse, NetworkError> {
+    fn get(&mut self, url: &str, prefer: Option<&str>) -> Result<HttpResponse, NetworkError> {
         if !self.cloud.graph_url_allowed(url) {
             return Err(NetworkError {
                 kind: "refused: not the Graph host".into(),
             });
         }
-        self.transport.get(url, Some(self.token))
+        self.transport.get(url, Some(self.token), prefer)
     }
 }
 
@@ -171,10 +177,11 @@ fn fetch(
     clock: &mut dyn Clock,
     limits: &Limits,
     url: &str,
+    prefer: Option<&str>,
 ) -> Result<Result<HttpResponse, ReadStop>, Unauthorized> {
     let mut retries = 0;
     loop {
-        let r = match api.get(url) {
+        let r = match api.get(url, prefer) {
             Ok(r) => r,
             Err(e) => return Ok(Err(ReadStop::Network { kind: e.kind })),
         };
@@ -214,6 +221,8 @@ fn fetch(
 /// Reads every page of `url`. A collection read follows `@odata.nextLink`; an object read is
 /// one page.
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | paging Microsoft Graph data in your app @odata.nextLink follow entire URL until no nextLink | use the entire @odata.nextLink URL, as an opaque string, for the next page; keep going until a response has no @odata.nextLink; a page may hold zero or more results
+// The eighth argument is the per-read Prefer header; only the sign-ins read sets it.
+#[allow(clippy::too_many_arguments)]
 pub fn read_all(
     api: &mut dyn GraphApi,
     clock: &mut dyn Clock,
@@ -222,6 +231,7 @@ pub fn read_all(
     key: &str,
     url: String,
     collection: bool,
+    prefer: Option<&str>,
 ) -> Result<RawRead, Unauthorized> {
     let mut pages: Vec<RawPage> = Vec::new();
     let mut stop = None;
@@ -235,7 +245,7 @@ pub fn read_all(
             stop = Some(ReadStop::PageCap { pages: pages.len() });
             break;
         }
-        let response = match fetch(api, clock, limits, &u)? {
+        let response = match fetch(api, clock, limits, &u, prefer)? {
             Ok(r) => r,
             Err(s) => {
                 stop = Some(s);
@@ -285,6 +295,21 @@ pub fn safe_id(id: &str) -> bool {
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | List users permissions delegated User.Read.All Directory.Read.All $select userType externalUserState accountEnabled $top maximum page size 999 | GET /users; default and maximum page sizes are 100 and 999; accountEnabled and userType are returned only with $select
 pub const USERS_PATH: &str = "/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999";
 
+/// The sign-ins read: every sign-in from the start (UTC) of `since_day` (days since 1970-01-01).
+/// The v1.0 read lists interactive user sign-ins; a time filter keeps the request from timing
+/// out; the page size is 1,000 by default; `Prefer: include-unknown-enum-members` is sent with
+/// it (see [`PREFER_UNKNOWN_ENUMS`]).
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | List signIns non-interactive user sign-ins service principal sign-ins $filter signInEventTypes any nonInteractiveUser servicePrincipal managedIdentity permissions AuditLog.Read.All Directory.Read.All | GET /auditLogs/signIns, delegated AuditLog.Read.All; interactive sign-ins and successful federated sign-ins are included; the maximum and default page size is 1,000, most recent first; apply $filter with a time range to avoid a timeout; createdDateTime supports $filter (eq, le, ge)
+pub fn sign_ins_path(since_day: i64) -> String {
+    let (y, m, d) = ca_rehearsal::rehearsal::civil_from_days(since_day);
+    format!("/auditLogs/signIns?$filter=createdDateTime%20ge%20{y:04}-{m:02}-{d:02}T00:00:00Z")
+}
+
+/// The first day of the window: today (UTC) less `window_days`.
+pub fn window_start(now_unix_seconds: u64, window_days: u32) -> i64 {
+    (now_unix_seconds / 86_400) as i64 - window_days as i64
+}
+
 /// Every read, in a fixed order: policies, named locations, authentication strengths, users,
 /// role definitions, active and eligible role instances, then for every group a policy names
 /// (and every group that holds a role a policy names) the group, its transitive members and its
@@ -300,6 +325,7 @@ pub fn collect(
     clock: &mut dyn Clock,
     cloud: &Cloud,
     limits: &Limits,
+    window_days: u32,
 ) -> Result<RawSnapshot, Unauthorized> {
     let plan: [(&str, &str, bool); 7] = [
         (POLICIES, "/identity/conditionalAccess/policies", true),
@@ -337,8 +363,21 @@ pub fn collect(
             key,
             cloud.graph_url(path),
             collection,
+            None,
         )?);
     }
+    // The sign-ins of the window, for the rehearsal view, always with the Prefer header.
+    let since = window_start(clock.now_unix_seconds(), window_days);
+    reads.push(read_all(
+        api,
+        clock,
+        cloud,
+        limits,
+        SIGN_INS,
+        cloud.graph_url(&sign_ins_path(since)),
+        true,
+        Some(PREFER_UNKNOWN_ENUMS),
+    )?);
     for id in build::groups_to_read(&reads) {
         // doc: /microsoftgraph/microsoft-graph-docs-contrib | group List transitiveMembers permissions delegated GroupMember.Read.All Directory.Read.All returns users devices service principals @odata.type microsoft.graph.user cast | GET /groups/{id}/transitiveMembers lists direct and nested members of every type, each with @odata.type; Directory.Read.All reads all member types
         // doc: /microsoftgraph/microsoft-graph-docs-contrib | List group members direct members permissions GroupMember.Read.All Directory.Read.All GET /groups/{id}/members | GET /groups/{id}/members lists the direct members (users, contacts, devices, service principals, groups); not transitive
@@ -378,6 +417,7 @@ pub fn collect(
                 &key,
                 cloud.graph_url(&path),
                 collection,
+                None,
             )?);
         }
     }

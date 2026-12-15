@@ -1,4 +1,4 @@
-//! Report builders for the coverage view. They return strings; a later command-line phase writes
+//! Report builders for the coverage and rehearsal views. They return strings; a later command-line phase writes
 //! the files. The CSV files hold the complete data; the HTML report only filters it.
 //!
 //! Every CSV cell gets the formula guard (a cell that starts with `=`, `+`, `-`, `@`, a tab or a
@@ -9,6 +9,7 @@ use crate::coverage::{
     Activation, Bins, Cell, CellState, CoverageReport, Missing, PairOutcome, PolicyEntry,
     ScopePath, Trace, UserEntry,
 };
+use crate::rehearsal::{CauseMatch, Explanation, Group, RehearsalReport};
 use crate::signin::{Alternative, CanBeMet};
 use crate::SCHEMA_VERSION;
 use serde_json::json;
@@ -719,6 +720,223 @@ pub fn report_html(report: &CoverageReport) -> String {
     s.push_str(SCRIPT);
     s.push_str("\n</script>\n</body>\n</html>\n");
     s
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rehearsal view.
+
+/// The cause and fix columns of a group: the explanation's word, the row ids, the cause text and
+/// the fix text (an ambiguous group lists every matching row, separated by ` | `).
+fn explanation_cells(e: &Explanation) -> [String; 4] {
+    match e {
+        Explanation::Unexplained => [
+            "unexplained".into(),
+            String::new(),
+            "no cause row matches this group".into(),
+            "add a row to data/causes.toml, or investigate the group".into(),
+        ],
+        Explanation::Cause(c) => [
+            e.word().into(),
+            c.id.clone(),
+            c.cause.clone(),
+            c.fix.clone(),
+        ],
+        Explanation::Ambiguous { matches } => {
+            let join = |f: fn(&CauseMatch) -> String| {
+                matches.iter().map(f).collect::<Vec<_>>().join(" | ")
+            };
+            [
+                "ambiguous".into(),
+                join(|m| m.id.clone()),
+                join(|m| m.cause.clone()),
+                join(|m| m.fix.clone()),
+            ]
+        }
+    }
+}
+
+fn opt_text(o: &Option<String>) -> String {
+    o.clone().unwrap_or_else(|| "unknown".into())
+}
+
+fn tri(b: Option<bool>) -> String {
+    match b {
+        Some(true) => "true".into(),
+        Some(false) => "false".into(),
+        None => "unknown".into(),
+    }
+}
+
+/// The columns of groups.csv, in order.
+pub const GROUPS_CSV_HEADER: [&str; 24] = [
+    "policyId",
+    "policyName",
+    "userId",
+    "userName",
+    "appId",
+    "appName",
+    "clientAppUsed",
+    "interactive",
+    "deviceCompliant",
+    "deviceManaged",
+    "trustType",
+    "operatingSystem",
+    "compliantNetwork",
+    "signInRisk",
+    "userRisk",
+    "namedLocation",
+    "signIns",
+    "wouldBlock",
+    "wouldChallenge",
+    "firstSeen",
+    "lastSeen",
+    "explanation",
+    "causeId",
+    "cause",
+];
+
+fn group_fields(g: &Group) -> Vec<String> {
+    let k = &g.key;
+    let [word, ids, cause, fix] = explanation_cells(&g.explanation);
+    vec![
+        k.policy_id.clone(),
+        k.policy_name.clone(),
+        k.user_id.clone(),
+        k.user_name.clone(),
+        k.app_id.clone(),
+        k.app_name.clone(),
+        opt_text(&k.client_app_used),
+        tri(k.interactive),
+        tri(k.device.compliant),
+        tri(k.device.managed),
+        opt_text(&k.device.trust_type),
+        opt_text(&k.device.operating_system),
+        k.compliant_network.text().to_string(),
+        k.sign_in_risk.text().to_string(),
+        k.user_risk.text().to_string(),
+        k.named_location.text().to_string(),
+        g.sign_ins.to_string(),
+        g.would_block.to_string(),
+        g.would_challenge.to_string(),
+        g.first_seen.clone(),
+        g.last_seen.clone(),
+        word,
+        ids,
+        cause,
+        fix,
+    ]
+}
+
+/// groups.csv: one line per group, in key order (so the same groups always give the same bytes),
+/// every cell through the formula guard.
+pub fn groups_csv(report: &RehearsalReport) -> String {
+    let mut header: Vec<String> = GROUPS_CSV_HEADER.iter().map(|s| s.to_string()).collect();
+    header.push("fix".into());
+    let mut out = csv_line(&header);
+    for g in &report.groups {
+        out.push_str(&csv_line(&group_fields(g)));
+    }
+    out
+}
+
+/// report.json: the rehearsal report (it carries `schemaVersion`).
+pub fn rehearsal_json(report: &RehearsalReport) -> String {
+    let mut s = serde_json::to_string_pretty(report).unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+/// The rehearsal section of the HTML report: the headline, the counts, the columns not read,
+/// the report-only policies and the groups. Every tenant string is escaped.
+pub fn rehearsal_html_section(report: &RehearsalReport) -> String {
+    let r = &report.readiness;
+    let mut s = String::new();
+    s.push_str("<h1>Conditional Access rehearsal</h1>\n");
+    s.push_str(&format!(
+        "<p class=\"headline\"><strong>{}</strong></p>\n",
+        html_escape(&r.headline())
+    ));
+    s.push_str(&format!(
+        "<p>Sign-ins in the window: {}; with a report-only result that counts: {}; the read is \
+         {}. Coverage: {}.</p>\n",
+        report.sign_ins,
+        report.counted_sign_ins,
+        html_escape(&format!("{:?}", r.sign_ins_read).to_lowercase()),
+        html_escape(&report.coverage)
+    ));
+    s.push_str("<h2>Counts</h2>\n<table>\n");
+    for (k, v) in [
+        ("days of data", r.days_of_data as usize),
+        ("minimum days", r.minimum_days as usize),
+        (
+            "groups unexplained or ambiguous",
+            r.unexplained_or_ambiguous,
+        ),
+        ("groups fix-first", r.fix_first),
+        ("groups intended", r.intended),
+    ] {
+        s.push_str(&table_row(&[k.to_string(), v.to_string()], false));
+    }
+    s.push_str("</table>\n");
+    if !report.not_read.is_empty() {
+        s.push_str("<h2>Columns not read</h2>\n<table>\n");
+        s.push_str(&table_row(&["column".into(), "why".into()], true));
+        for n in &report.not_read {
+            s.push_str(&table_row(&[n.column.clone(), n.why.clone()], false));
+        }
+        s.push_str("</table>\n");
+    }
+    s.push_str("<h2>Report-only policies</h2>\n<table>\n");
+    s.push_str(&table_row(
+        &[
+            "policy".into(),
+            "id".into(),
+            "listed as report-only now".into(),
+            "groups".into(),
+            "would block".into(),
+            "would challenge".into(),
+        ],
+        true,
+    ));
+    for p in &report.policies {
+        s.push_str(&table_row(
+            &[
+                p.name.clone(),
+                p.id.clone(),
+                if p.listed { "yes" } else { "no" }.into(),
+                p.groups.to_string(),
+                p.would_block.to_string(),
+                p.would_challenge.to_string(),
+            ],
+            false,
+        ));
+    }
+    s.push_str("</table>\n");
+    s.push_str("<h2>Groups</h2>\n<table>\n");
+    let mut header: Vec<String> = GROUPS_CSV_HEADER.iter().map(|s| s.to_string()).collect();
+    header.push("fix".into());
+    s.push_str(&table_row(&header, true));
+    for g in &report.groups {
+        s.push_str(&table_row(&group_fields(g), false));
+    }
+    s.push_str("</table>\n");
+    s
+}
+
+/// The coverage HTML report with the rehearsal section first, right after `<body>`.
+pub fn report_html_with_rehearsal(
+    coverage: &CoverageReport,
+    rehearsal: &RehearsalReport,
+) -> String {
+    let html = report_html(coverage);
+    let section = rehearsal_html_section(rehearsal);
+    match html.find("<body>\n") {
+        Some(i) => {
+            let at = i + "<body>\n".len();
+            format!("{}{}{}", &html[..at], section, &html[at..])
+        }
+        None => html,
+    }
 }
 
 #[cfg(test)]

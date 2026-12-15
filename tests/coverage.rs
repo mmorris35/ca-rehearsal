@@ -666,7 +666,7 @@ fn json_and_report_carry_the_schema_version() {
     assert_eq!(traces["traces"].as_object().unwrap().len(), r.traces.len());
     let full: Value = serde_json::from_str(&report_json(&r)).unwrap();
     assert_eq!(full["schemaVersion"], ca_rehearsal::SCHEMA_VERSION);
-    assert!(report_html(&r).contains("Schema version 1."));
+    assert!(report_html(&r).contains(&format!("Schema version {}.", ca_rehearsal::SCHEMA_VERSION)));
 }
 
 #[test]

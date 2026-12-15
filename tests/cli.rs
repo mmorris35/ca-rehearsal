@@ -1,4 +1,4 @@
-//! The command-line binary itself, run as a process: replay of the committed synthetic snapshot
+//! The command-line binary itself, run as a process: replay of the committed synthetic snapshots
 //! (no network), the refusal of a folder that is not empty, the usage error for a bad client id,
 //! and the help text. The live path is tested inside the binary with recorded pages (src/bin/ca-rehearsal/tests.rs).
 
@@ -102,4 +102,57 @@ fn help_names_the_permissions_and_the_default_flow() {
     assert!(!help.contains("Directory.Read.All"));
     assert!(help.contains("--device-code"));
     assert!(help.contains("No app registration is needed"));
+}
+
+fn rehearsal_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rehearsal-snapshot")
+}
+
+/// Check 7: `replay` on the rehearsal fixture writes report.html, report.json and groups.csv;
+/// the CSV and JSON equal the committed goldens; the formula cell and the script name are inert.
+#[test]
+fn replay_writes_the_rehearsal_files_that_match_the_goldens() {
+    let out = temp_dir("rehearsal");
+    let o = bin()
+        .arg("replay")
+        .arg(rehearsal_fixture())
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let stdout = text(&o.stdout);
+    assert!(
+        stdout.contains(
+            "ready to enforce: no (days of data 8 of minimum 7, unexplained or ambiguous groups 1, \
+             fix-first groups 3)"
+        ),
+        "{stdout}"
+    );
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (name, golden) in [
+        ("groups.csv", "rehearsal-groups.csv"),
+        ("report.json", "rehearsal-report.json"),
+    ] {
+        let got = fs::read_to_string(out.join(name)).unwrap();
+        let want = fs::read_to_string(fixtures.join(golden)).unwrap();
+        assert!(
+            got == want,
+            "{name} differs from tests/fixtures/{golden}; got:\n{got}"
+        );
+    }
+    let csv = fs::read_to_string(out.join("groups.csv")).unwrap();
+    assert!(
+        csv.contains("\"'=HYPERLINK(\"\"http://example.invalid/x\"\")\""),
+        "{csv}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    assert_eq!(json["schemaVersion"], 2);
+    let html = fs::read_to_string(out.join("report.html")).unwrap();
+    assert!(html.contains("<h1>Conditional Access rehearsal</h1>"));
+    assert!(html.contains("<h1>Conditional Access coverage</h1>"));
+    assert!(!html.contains("<script>alert(1)</script>"));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(html.contains("ready to enforce: no"));
 }

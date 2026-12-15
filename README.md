@@ -2,7 +2,7 @@
 
 Read-only Microsoft Entra Conditional Access rehearsal: groups report-only would-block sign-ins by cause and fix, and maps policy coverage per account.
 
-Status: early. The matcher, the coverage view (v0.2) and its read-only command line are in place; the rehearsal view is next.
+Status: early. The matcher, the coverage view (v0.2), its read-only command line and the rehearsal view (P3) are in place.
 
 ## What it will do
 
@@ -38,7 +38,7 @@ Sources and decisions: [docs/p2-notes.md](docs/p2-notes.md).
 
 ## v0.2: coverage
 
-v0.2 maps every user against every Conditional Access policy. For each user and each policy it says whether the user is in scope and through which path (directly, through a group, or through a role), or excluded and through which path. A role the user can only activate counts only while it is active, and the report shows that separately. For every user and every sign-in case it shows the combined outcome and the policies that produce it. Conditional Access applies all matching policies together, and the trace says so. For every pair, the trace lists every policy: the ones that applied, and for the ones that did not, why not. Cells that could not be read are marked "not evaluated", never guessed. Disabled accounts are listed but not counted. Workload identities (service principals) are out of scope for v0.2. v0.2 has no "ready to enforce" answer: that needs sign-in data and comes in a later release. The output folder holds every user's sign-in name and group memberships: treat it as sensitive directory data.
+v0.2 maps every user against every Conditional Access policy. For each user and each policy it says whether the user is in scope and through which path (directly, through a group, or through a role), or excluded and through which path. A role the user can only activate counts only while it is active, and the report shows that separately. For every user and every sign-in case it shows the combined outcome and the policies that produce it. Conditional Access applies all matching policies together, and the trace says so. For every pair, the trace lists every policy: the ones that applied, and for the ones that did not, why not. Cells that could not be read are marked "not evaluated", never guessed. Disabled accounts are listed but not counted. Workload identities (service principals) are out of scope for v0.2. v0.2 had no "ready to enforce" answer; the rehearsal view below adds it from sign-in data. The output folder holds every user's sign-in name and group memberships: treat it as sensitive directory data.
 
 The caller builds a `TenantSnapshot` (policies, named locations, users, the memberships of every
 group a policy names, active and eligible role assignments, whether each read is complete, partial
@@ -46,6 +46,52 @@ or unavailable, and the operator's exception list) and calls `coverage`. The sig
 `data/cases.toml`; the default file gives 39 cases. `report` builds the matrix CSV, the outcomes CSV,
 the traces JSON, the report JSON and a self-contained HTML report as strings; the library writes no
 files. Sources and decisions: [docs/p4-notes.md](docs/p4-notes.md).
+
+## Rehearsal view: is a report-only policy ready to enforce?
+
+The rehearsal view reads the sign-ins of the last days (`data/rehearsal.json`: a 7-day window) with
+the Conditional Access result of every policy on each sign-in, and keeps the sign-ins that a
+policy in **report-only** mode would have blocked (`reportOnlyFailure`) or challenged
+(`reportOnlyInterrupted`). `reportOnlySuccess` and `reportOnlyNotApplied` never count. Microsoft
+Graph returns those results only with the request header `Prefer: include-unknown-enum-members`;
+the tool always sends it, and a snapshot whose results hold `unknownFutureValue` is refused by
+name as "fetched without the header", never read as clean.
+
+The sign-ins are grouped by what they share: policy, user, application, client app used,
+interactive or not, device (compliant, managed, trust type, operating system), the compliant
+network, sign-in risk level, user risk level and the named-location result. Two sign-ins that
+differ in any one of those land in two groups; identical ones merge with a count. A column that
+Microsoft's documentation did not confirm at build time is shown as **not read** in every report,
+never guessed; today those are the compliant network and the named-location result
+(`data/signin_fields.json` says which, and why). The v1.0 sign-ins read lists interactive user
+sign-ins; non-interactive, service principal and managed identity sign-ins are not read yet.
+
+Each group gets a cause and a suggested fix from the data table `data/causes.toml`: a predicate
+over the group key, the cause text, the fix text and an outcome kind, **intended** (the block is
+the goal, such as a legacy client) or **fix-first** (a real user or workload stays blocked until it
+is fixed, such as an unmanaged device). Adding a cause is adding a row; no code changes. A group
+no row matches is **unexplained**. A group two or more rows match is **ambiguous**: every match
+is listed, none is picked by its place in the file. Both count against the headline.
+
+The headline is printed every time, with its three counts:
+
+```
+ready to enforce: no (days of data 8 of minimum 7, unexplained or ambiguous groups 1, fix-first groups 3)
+```
+
+It says **yes** only with at least the minimum days of data (first to last sign-in, inclusive),
+zero unexplained or ambiguous groups and zero fix-first groups. A sign-ins read that was not
+complete (capped, throttled, refused) makes it **not decided**. Every report-only policy is listed
+with its group count, so a policy that would have blocked nothing reads as ready at a glance.
+
+**Test it on your own tenant.** Create a Conditional Access policy in **report-only** mode (the
+state `enabledForReportingButNotEnforced`; in the admin center, "Report-only"). Wait for sign-ins
+to accumulate, a week if you can. Run `ca-rehearsal coverage --out <folder>`: it signs in as you
+with read-only permissions (`AuditLog.Read.All` is the one the sign-ins read needs), reads the
+sign-ins and the policies, and writes `groups.csv`, `report.json` and `report.html` beside the
+coverage files. Nothing enforces anything: the tool makes GET requests only, and the policy stays
+in report-only mode until you change it yourself. Sources and decisions:
+[docs/p3-notes.md](docs/p3-notes.md).
 
 ## Command line
 
@@ -161,9 +207,10 @@ compliant network cases, each with the device, platform and client dimensions of
 
 **What it writes.** In the folder you name with `--out` (refused if it exists and is not empty,
 unless `--force`; on Unix created mode 0700, every file 0600): `snapshot.json` (every raw read
-with its status, for an offline replay), `matrix.csv`, `outcomes.csv`, `traces.json` and
-`report.html`. It prints the folder and a one-line summary (users, policies, cases, not-evaluated
-cells, bin counts), and one line per read that was not complete. `--exceptions` names a local file
+with its status, for an offline replay), `groups.csv` and `report.json` (the rehearsal view),
+`matrix.csv`, `outcomes.csv`, `traces.json` and `report.html` (both views). It prints the folder, the rehearsal headline ("ready to enforce" with its counts), a
+one-line coverage summary (users, policies, cases, not-evaluated cells, bin counts), and one line
+per read that was not complete. `--exceptions` names a local file
 of object ids you mark as intended exceptions (one per line, `#` for comments), in both modes.
 `replay` re-runs the analysis from a `snapshot.json` with no network.
 
@@ -175,8 +222,8 @@ else: no telemetry. It stores no secret and writes no token to disk; errors name
 and the Graph error code only. The output folder holds every user's sign-in name and group
 memberships: treat it as sensitive directory data.
 
-Sources and decisions: [docs/p5a-notes.md](docs/p5a-notes.md) and
-[docs/p5b-notes.md](docs/p5b-notes.md).
+Sources and decisions: [docs/p5a-notes.md](docs/p5a-notes.md),
+[docs/p5b-notes.md](docs/p5b-notes.md) and [docs/p3-notes.md](docs/p3-notes.md).
 
 ## Neutral-name gate
 

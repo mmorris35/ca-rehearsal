@@ -8,7 +8,10 @@ use crate::auth::{self, Client};
 use crate::build;
 use crate::clouds::{self, https_host, Cloud};
 use crate::encode::{base64url, percent_decode, percent_encode, pkce_challenge, query_pairs};
-use crate::graph::{self, collect, read_all, GraphApi, RawSnapshot, ReadStop, USERS, USERS_PATH};
+use crate::graph::{
+    self, collect, read_all, sign_ins_path, window_start, GraphApi, RawSnapshot, ReadStop,
+    TokenGraph, PREFER_UNKNOWN_ENUMS, SIGN_INS, USERS, USERS_PATH,
+};
 use crate::http::{AccessToken, Clock, HttpResponse, NetworkError, Transport};
 use crate::limits::Limits;
 use ca_rehearsal::coverage::{
@@ -116,7 +119,7 @@ impl Pages {
 }
 
 impl GraphApi for Pages {
-    fn get(&mut self, url: &str) -> Result<HttpResponse, NetworkError> {
+    fn get(&mut self, url: &str, _prefer: Option<&str>) -> Result<HttpResponse, NetworkError> {
         Ok(self.answer(url))
     }
 }
@@ -132,6 +135,8 @@ struct FakeNet {
     forms: Vec<Vec<(String, String)>>,
     /// Every GET: its URL and the Authorization header it carried.
     gets: Vec<(String, Option<String>)>,
+    /// Every GET's Prefer header, in the same order as `gets`.
+    prefers: Vec<Option<String>>,
 }
 
 impl FakeNet {
@@ -143,6 +148,7 @@ impl FakeNet {
             posts: Vec::new(),
             forms: Vec::new(),
             gets: Vec::new(),
+            prefers: Vec::new(),
         }
     }
 }
@@ -156,9 +162,11 @@ impl Transport for FakeNet {
         &mut self,
         url: &str,
         token: Option<&AccessToken>,
+        prefer: Option<&str>,
     ) -> Result<HttpResponse, NetworkError> {
         self.gets
             .push((url.to_string(), token.map(AccessToken::bearer)));
+        self.prefers.push(prefer.map(str::to_string));
         Ok(self.pages.answer(url))
     }
 
@@ -207,7 +215,14 @@ impl Clock for FakeClock {
     fn sleep(&mut self, seconds: u64) {
         self.sleeps.push(seconds);
     }
+
+    fn now_unix_seconds(&mut self) -> u64 {
+        FAKE_NOW
+    }
 }
+
+/// The fake clocks' time: 2026-12-14T12:00:00Z.
+const FAKE_NOW: u64 = 1_797_249_600;
 
 struct Run {
     code: i32,
@@ -279,7 +294,7 @@ fn run_live(net: &mut FakeNet, limits: Limits, out: &Path) -> Run {
 }
 
 fn report_of(raw: &RawSnapshot) -> CoverageReport {
-    analyse(raw, &[], &limits()).unwrap()
+    analyse(raw, &[], &limits()).unwrap().coverage
 }
 
 fn cell<'a>(r: &'a CoverageReport, user: &str, policy: &str) -> &'a CellState {
@@ -339,6 +354,7 @@ fn paging_follows_next_link_to_the_end() {
         USERS,
         first.clone(),
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Complete);
@@ -375,7 +391,7 @@ fn page_cap_marks_the_read_partial_and_the_cells_not_evaluated() {
         ..limits()
     };
     let mut clock = FakeClock::default();
-    let read = collect(&mut pages, &mut clock, &cloud, &capped).unwrap();
+    let read = collect(&mut pages, &mut clock, &cloud, &capped, 7).unwrap();
     assert!(
         !pages.requested.contains(&rest),
         "the capped page was requested"
@@ -387,7 +403,7 @@ fn page_cap_marks_the_read_partial_and_the_cells_not_evaluated() {
         .unwrap();
     assert_eq!(group_read.status, ReadStatus::Partial);
     assert_eq!(group_read.stop, Some(ReadStop::PageCap { pages: 1 }));
-    let report = analyse(&read, &[], &capped).unwrap();
+    let report = analyse(&read, &[], &capped).unwrap().coverage;
     // U1 is not in the page that was read; the group might still hold them: not evaluated.
     assert_eq!(
         cell(&report, U1, P1),
@@ -436,6 +452,7 @@ fn off_host_next_link_is_refused_without_a_request() {
             USERS,
             first.clone(),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(read.status, ReadStatus::Partial, "{link}");
@@ -485,6 +502,7 @@ fn one_throttle_then_success_completes_the_read() {
         USERS,
         first,
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Complete);
@@ -512,6 +530,7 @@ fn repeated_throttling_marks_the_read_partial() {
         USERS,
         first,
         true,
+        None,
     )
     .unwrap();
     let max = limits().max_retries;
@@ -538,6 +557,7 @@ fn repeated_throttling_marks_the_read_partial() {
         "policies",
         only,
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Partial);
@@ -558,6 +578,7 @@ fn repeated_throttling_marks_the_read_partial() {
         "namedLocations",
         url,
         true,
+        None,
     )
     .unwrap();
     assert_eq!(read.status, ReadStatus::Partial);
@@ -770,21 +791,34 @@ fn replay_gives_the_same_files_as_the_live_run() {
         .all(|u| u.starts_with("https://login.microsoftonline.com/tenant.example.test/")));
     let live_raw: RawSnapshot =
         serde_json::from_str(&fs::read_to_string(live.join("snapshot.json")).unwrap()).unwrap();
+    // The live run also reads the sign-ins (a read the P5 fixture does not hold, so the fake
+    // network answers 404 and the read is unavailable); every other read is exactly the
+    // committed pages.
+    let mut without_sign_ins = live_raw.clone();
+    without_sign_ins.reads.retain(|r| r.key != SIGN_INS);
     assert_eq!(
-        live_raw, raw,
+        without_sign_ins, raw,
         "the live run read exactly the committed pages"
     );
+    let sign_ins = live_raw.reads.iter().find(|r| r.key == SIGN_INS).unwrap();
+    assert_eq!(sign_ins.status, ReadStatus::Unavailable);
+    assert!(
+        run.out.contains("ready to enforce: not decided ("),
+        "{}",
+        run.out
+    );
 
+    // The replay reads the live run's own snapshot.json (which holds the sign-ins read too).
     let replayed = temp_dir("replay");
     let mut idle = FakeNet::new(Pages::default());
-    let fixture_path = fixture_dir().display().to_string();
+    let live_path = live.display().to_string();
     let replayed_path = replayed.display().to_string();
     let run = run_cli(
         &mut idle,
         limits(),
         &[
             "replay",
-            fixture_path.as_str(),
+            live_path.as_str(),
             "--out",
             replayed_path.as_str(),
         ],
@@ -799,6 +833,8 @@ fn replay_gives_the_same_files_as_the_live_run() {
         "matrix.csv",
         "outcomes.csv",
         "traces.json",
+        "groups.csv",
+        "report.json",
         "report.html",
     ] {
         let a = fs::read_to_string(live.join(name)).unwrap();
@@ -870,7 +906,7 @@ fn unix_folder_is_0700_and_files_are_0600() {
     assert_eq!(run_live(&mut net, limits(), &out).code, 0);
     assert_eq!(mode(&out), 0o700);
     let written = files(&out);
-    assert_eq!(written.len(), 5);
+    assert_eq!(written.len(), 7, "snapshot, 3 CSV, 2 JSON, 1 HTML");
     for (path, _) in &written {
         assert_eq!(mode(path), 0o600, "{}", path.display());
     }
@@ -911,7 +947,9 @@ fn exception_list_marks_listed_exceptions_in_both_modes() {
     );
     let raw = fixture();
     assert_eq!(report_of(&raw).header.pairs_with_listed_exception, 0);
-    let listed = analyse(&raw, &[G1.to_string()], &limits()).unwrap();
+    let listed = analyse(&raw, &[G1.to_string()], &limits())
+        .unwrap()
+        .coverage;
     assert!(listed.header.pairs_with_listed_exception > 0);
     // Through the command line, live and replay.
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay-exceptions.txt");
@@ -1134,7 +1172,7 @@ fn clouds_are_data_and_hosts_match_exactly() {
     assert!(!us.graph_url_allowed("https://graph.microsoft.com/v1.0/users"));
     assert_eq!(
         crate::auth::scope(&us),
-        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/User.Read.All https://dod-graph.microsoft.us/GroupMember.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
+        "https://dod-graph.microsoft.us/Policy.Read.All https://dod-graph.microsoft.us/User.Read.All https://dod-graph.microsoft.us/GroupMember.Read.All https://dod-graph.microsoft.us/AuditLog.Read.All https://dod-graph.microsoft.us/RoleManagement.Read.Directory"
     );
 }
 
@@ -1252,6 +1290,10 @@ impl Clock for ShortClock {
     fn sleep(&mut self, seconds: u64) {
         self.sleeps.push(seconds);
         std::thread::sleep(Duration::from_millis(20));
+    }
+
+    fn now_unix_seconds(&mut self) -> u64 {
+        FAKE_NOW
     }
 }
 
@@ -1568,6 +1610,7 @@ fn scope_list_equals_the_data_list_and_covers_every_read() {
             "Policy.Read.All",
             "User.Read.All",
             "GroupMember.Read.All",
+            "AuditLog.Read.All",
             "RoleManagement.Read.Directory"
         ]
     );
@@ -1674,4 +1717,113 @@ fn eligibility_rows_are_joined_on_principal_id_and_non_users_counted() {
     // The committed fixture has no such row: no count, no note.
     let plain = build::build(&fixture(), &[]);
     assert_eq!(plain.snapshot.eligible_rows_not_users, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rehearsal view in the command line.
+
+fn rehearsal_fixture() -> RawSnapshot {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/rehearsal-snapshot/snapshot.json");
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// Check 2: the request builder sends `Prefer: include-unknown-enum-members` with the sign-ins
+/// read, and with no other read. The sign-ins URL starts the window `windowDays` before today.
+#[test]
+fn the_sign_ins_read_sends_the_prefer_header_and_the_window() {
+    let raw = rehearsal_fixture();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let cloud = worldwide();
+    let token = AccessToken::new("t".into());
+    let mut clock = FakeClock::default();
+    let read = {
+        let mut api = TokenGraph {
+            transport: &mut net,
+            token: &token,
+            cloud: &cloud,
+        };
+        collect(&mut api, &mut clock, &cloud, &limits(), 7).unwrap()
+    };
+    let since = window_start(FAKE_NOW, 7);
+    let expected_url = cloud.graph_url(&sign_ins_path(since));
+    assert_eq!(
+        expected_url,
+        "https://graph.microsoft.com/v1.0/auditLogs/signIns?$filter=createdDateTime%20ge%202026-12-07T00:00:00Z"
+    );
+    let sign_ins = read.reads.iter().find(|r| r.key == SIGN_INS).unwrap();
+    assert_eq!(sign_ins.url, expected_url);
+    assert_eq!(sign_ins.status, ReadStatus::Complete);
+    assert!(!net.gets.is_empty());
+    assert_eq!(net.gets.len(), net.prefers.len());
+    let mut with_header = 0;
+    for ((url, _), prefer) in net.gets.iter().zip(&net.prefers) {
+        if url.contains("/auditLogs/signIns") {
+            assert_eq!(prefer.as_deref(), Some(PREFER_UNKNOWN_ENUMS), "{url}");
+            with_header += 1;
+        } else {
+            assert_eq!(prefer, &None, "{url}");
+        }
+    }
+    assert_eq!(with_header, 1);
+    assert_eq!(PREFER_UNKNOWN_ENUMS, "include-unknown-enum-members");
+    // The permission the read needs is in the data.
+    assert_eq!(
+        auth::permission_for(SIGN_INS).as_deref(),
+        Some("AuditLog.Read.All")
+    );
+}
+
+/// The fixture's headline: eight days of data, one unexplained group, three fix-first groups.
+#[test]
+fn the_rehearsal_fixture_is_not_ready() {
+    let a = analyse(&rehearsal_fixture(), &[], &limits()).unwrap();
+    let r = &a.rehearsal.readiness;
+    assert_eq!(
+        r.headline(),
+        "ready to enforce: no (days of data 8 of minimum 7, unexplained or ambiguous groups 1, \
+         fix-first groups 3)"
+    );
+    assert_eq!(r.intended, 3);
+    assert_eq!(a.rehearsal.groups.len(), 7);
+    assert_eq!(a.rehearsal.sign_ins, 9);
+    assert_eq!(a.rehearsal.counted_sign_ins, 8);
+    // Every report-only policy is listed; the admin-portal one has no group.
+    let portal = a
+        .rehearsal
+        .policies
+        .iter()
+        .find(|p| p.name == "Require MFA for the admin portal")
+        .unwrap();
+    assert_eq!(portal.groups, 0);
+    assert!(portal.listed);
+}
+
+/// A snapshot without a sign-ins read (the P5 fixture) still replays: the headline is "not
+/// decided", nothing fails.
+#[test]
+fn a_snapshot_without_sign_ins_is_not_decided() {
+    let a = analyse(&fixture(), &[], &limits()).unwrap();
+    assert_eq!(
+        a.rehearsal.readiness.verdict,
+        ca_rehearsal::Verdict::NotDecided
+    );
+    assert_eq!(a.rehearsal.readiness.sign_ins_read, ReadStatus::Unavailable);
+    assert_eq!(a.rehearsal.sign_ins, 0);
+}
+
+/// A hidden result in the snapshot is refused by name, before any file but the snapshot is
+/// written.
+#[test]
+fn a_hidden_result_is_refused() {
+    let mut raw = rehearsal_fixture();
+    let read = raw.reads.iter_mut().find(|r| r.key == SIGN_INS).unwrap();
+    read.pages[0].body["value"][0]["appliedConditionalAccessPolicies"][0]["result"] =
+        json!("unknownFutureValue");
+    let err = analyse(&raw, &[], &limits()).unwrap_err().to_string();
+    assert!(err.starts_with("rehearsal: sign-in "), "{err}");
+    assert!(
+        err.contains("Prefer: include-unknown-enum-members"),
+        "{err}"
+    );
 }

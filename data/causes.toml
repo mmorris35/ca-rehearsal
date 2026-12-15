@@ -1,0 +1,49 @@
+# Causes and fixes for the rehearsal view (src/rehearsal.rs, read by src/causes.rs with include_str!;
+# a caller may pass its own text in the same form instead).
+#
+# Each [[cause]] table is one row: a predicate over the group key, the cause text, the fix text and
+# the outcome kind. Adding a cause is adding a row; no code changes.
+#
+#   id            a short unique name for the row
+#   outcome       intended   the block is the goal (the policy does what it is for)
+#                 fix-first  a real user or workload stays blocked until the fix is done
+#   cause         what is happening, in one sentence
+#   fix           what to do about it, in one sentence
+#   when.<field>  one value or a list of values the group's field must have (every when.* line
+#                 must match; a list matches any of its values; matching ignores ASCII case).
+#                 Fields: policy (the policy id), clientAppUsed, interactive (true | false | unknown),
+#                 deviceCompliant and deviceManaged (true | false | unknown), trustType,
+#                 operatingSystem, compliantNetwork, signInRisk, userRisk, namedLocation
+#                 (a column that was not read has the value notRead; a missing text field has the
+#                 value unknown).
+#
+# A group that matches no row is "unexplained". A group that matches two or more rows is
+# "ambiguous": the report lists every matching row and never picks one by its position in this
+# file. Both count against "ready to enforce".
+#
+# clientAppUsed values are the ones Microsoft's documentation names for legacy authentication
+# clients (docs/p3-notes.md). A tenant whose sign-ins spell one differently adds that spelling here.
+
+[[cause]]
+id = "legacy-client"
+outcome = "intended"
+cause = "The sign-in used a legacy authentication client, which cannot do multifactor authentication."
+fix = "No fix is needed: blocking legacy authentication is what the policy is for. Move the user to a modern client if they still need the service."
+when.clientAppUsed = ["Exchange ActiveSync", "IMAP", "IMAP4", "MAPI", "SMTP", "POP", "POP3", "Other clients"]
+
+[[cause]]
+id = "unmanaged-device"
+outcome = "fix-first"
+cause = "The sign-in came from a device that is neither managed nor compliant, so a policy that requires a compliant or managed device blocks it."
+fix = "Enroll the device (or register it and make it compliant) before the policy is enforced; otherwise this user is locked out."
+when.deviceManaged = ["false", "unknown"]
+when.deviceCompliant = ["false", "unknown"]
+when.clientAppUsed = ["Browser", "Mobile Apps and Desktop clients"]
+
+[[cause]]
+id = "managed-not-compliant"
+outcome = "fix-first"
+cause = "The sign-in came from a managed device that is not compliant, so a policy that requires a compliant device blocks it."
+fix = "Bring the device back to compliance (or fix the compliance policy) before the policy is enforced."
+when.deviceManaged = "true"
+when.deviceCompliant = "false"

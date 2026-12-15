@@ -6,7 +6,7 @@
 
 use crate::graph::{
     RawRead, RawSnapshot, ACTIVE_ROLES, ELIGIBLE_ROLES, GROUP, GROUP_DIRECT, GROUP_TRANSITIVE,
-    NAMED_LOCATIONS, POLICIES, ROLE_DEFINITIONS, STRENGTHS, USERS,
+    NAMED_LOCATIONS, POLICIES, ROLE_DEFINITIONS, SIGN_INS, STRENGTHS, USERS,
 };
 use ca_rehearsal::coverage::{
     AssignmentKind, DirectoryUser, GroupRead, GroupRoleAssignment, NamedLocation, ReadStatus,
@@ -69,6 +69,16 @@ fn parsed<T: serde::de::DeserializeOwned>(read: Option<&RawRead>) -> (Vec<T>, Re
 
 pub fn policies(reads: &[RawRead]) -> (Vec<Policy>, ReadStatus) {
     parsed(find(reads, POLICIES))
+}
+
+/// The sign-ins of the window as Graph returned them, with the read's status (a missing read is
+/// unavailable).
+pub fn sign_ins(reads: &[RawRead]) -> (Vec<Value>, ReadStatus) {
+    let read = find(reads, SIGN_INS);
+    let values = read
+        .map(|r| items(r).cloned().collect())
+        .unwrap_or_default();
+    (values, status(read))
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {

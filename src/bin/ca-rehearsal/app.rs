@@ -11,8 +11,13 @@ use crate::http::{Clock, Transport};
 use crate::limits::Limits;
 use crate::output::{self, OutputError};
 use ca_rehearsal::coverage::{CoverageReport, ReadStatus};
-use ca_rehearsal::report::{matrix_csv, outcomes_csv, report_html, traces_json};
-use ca_rehearsal::{coverage, default_cases, tenant_cases, EvaluateOptions, TooManyCases};
+use ca_rehearsal::report::{
+    groups_csv, matrix_csv, outcomes_csv, rehearsal_json, report_html_with_rehearsal, traces_json,
+};
+use ca_rehearsal::{
+    coverage, default_cases, default_causes, rehearsal, tenant_cases, EvaluateOptions, FieldTable,
+    RehearsalError, RehearsalReport, Settings, TooManyCases,
+};
 use std::fmt;
 use std::fs;
 use std::io::Write;
@@ -39,6 +44,8 @@ pub enum CliError {
     PoliciesNotRead(ReadStatus),
     TooManyCases(TooManyCases),
     Snapshot(String),
+    /// The sign-ins carry a hidden result: the rehearsal view refuses them by name.
+    Rehearsal(RehearsalError),
 }
 
 impl fmt::Display for CliError {
@@ -67,6 +74,7 @@ impl fmt::Display for CliError {
                  (snapshot.json was written; replay it after the change)"
             ),
             CliError::Snapshot(m) => write!(f, "snapshot: {m}"),
+            CliError::Rehearsal(e) => write!(f, "rehearsal: {e}"),
         }
     }
 }
@@ -175,8 +183,14 @@ fn live(a: &LiveArgs, deps: &mut Deps) -> Result<(), CliError> {
             token: &token,
             cloud: &cloud,
         };
-        graph::collect(&mut api, &mut *deps.clock, &cloud, &deps.limits)
-            .map_err(CliError::Unauthorized)?
+        graph::collect(
+            &mut api,
+            &mut *deps.clock,
+            &cloud,
+            &deps.limits,
+            Settings::from_data().window_days,
+        )
+        .map_err(CliError::Unauthorized)?
     };
     write_outputs(&raw, &exceptions, &a.out, deps)
 }
@@ -205,17 +219,35 @@ pub fn snapshot_json(raw: &RawSnapshot) -> String {
     s
 }
 
-/// The report from the raw reads: the snapshot, the cases from the tenant's named locations
-/// (capped by `maxCases`), and the coverage view.
+/// Both views from the raw reads.
+#[derive(Debug)]
+pub struct Analysis {
+    pub coverage: CoverageReport,
+    pub rehearsal: RehearsalReport,
+}
+
+/// The reports from the raw reads: the snapshot, the cases from the tenant's named locations
+/// (capped by `maxCases`), the coverage view, and the rehearsal view from the sign-ins read
+/// (a missing or incomplete sign-ins read gives "not decided", never an error).
 pub fn analyse(
     raw: &RawSnapshot,
     exceptions: &[String],
     limits: &Limits,
-) -> Result<CoverageReport, CliError> {
+) -> Result<Analysis, CliError> {
     let built = build::build(raw, exceptions);
     if built.policies_read != ReadStatus::Complete {
         return Err(CliError::PoliciesNotRead(built.policies_read));
     }
+    let (sign_ins, sign_ins_read) = build::sign_ins(&raw.reads);
+    let rehearsal = rehearsal(
+        &sign_ins,
+        sign_ins_read,
+        &built.snapshot.policies,
+        &default_causes(),
+        &FieldTable::from_data(),
+        Settings::from_data().minimum_days,
+    )
+    .map_err(CliError::Rehearsal)?;
     let cases = tenant_cases(
         &default_cases(),
         &built.snapshot.named_locations,
@@ -223,12 +255,15 @@ pub fn analyse(
         limits.max_cases,
     )
     .map_err(CliError::TooManyCases)?;
-    Ok(coverage(
-        &built.snapshot,
-        &cases,
-        &built.catalog,
-        &EvaluateOptions::new(),
-    ))
+    Ok(Analysis {
+        coverage: coverage(
+            &built.snapshot,
+            &cases,
+            &built.catalog,
+            &EvaluateOptions::new(),
+        ),
+        rehearsal,
+    })
 }
 
 /// The one-line summary: users, policies, cases, not-evaluated cells and the at-rest bins.
@@ -291,16 +326,26 @@ fn write_outputs(
     for line in read_lines(raw) {
         let _ = writeln!(deps.err, "{line}");
     }
-    let report = analyse(raw, exceptions, &deps.limits)?;
+    let Analysis {
+        coverage: report,
+        rehearsal,
+    } = analyse(raw, exceptions, &deps.limits)?;
     for (name, text) in [
         ("matrix.csv", matrix_csv(&report)),
         ("outcomes.csv", outcomes_csv(&report)),
         ("traces.json", traces_json(&report)),
-        ("report.html", report_html(&report)),
+        ("groups.csv", groups_csv(&rehearsal)),
+        ("report.json", rehearsal_json(&rehearsal)),
+        (
+            "report.html",
+            report_html_with_rehearsal(&report, &rehearsal),
+        ),
     ] {
         output::write(dir, name, &text)?;
     }
     let _ = writeln!(deps.out, "{}", dir.display());
+    // The headline is printed every time, with its counts.
+    let _ = writeln!(deps.out, "{}", rehearsal.readiness.headline());
     let _ = writeln!(deps.out, "{}", summary(&report));
     Ok(())
 }

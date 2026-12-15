@@ -1,0 +1,779 @@
+{
+  "format": "ca-rehearsal-snapshot",
+  "formatVersion": 1,
+  "cloud": "worldwide",
+  "reads": [
+    {
+      "key": "policies",
+      "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#policies",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f01",
+                "displayName": "Require MFA for everyone",
+                "state": "enabled",
+                "conditions": {
+                  "users": {
+                    "includeUsers": [
+                      "All"
+                    ]
+                  },
+                  "applications": {
+                    "includeApplications": [
+                      "All"
+                    ]
+                  },
+                  "clientAppTypes": [
+                    "all"
+                  ]
+                },
+                "grantControls": {
+                  "operator": "OR",
+                  "builtInControls": [
+                    "mfa"
+                  ]
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000f02",
+                "displayName": "Block legacy authentication",
+                "state": "enabledForReportingButNotEnforced",
+                "conditions": {
+                  "users": {
+                    "includeUsers": [
+                      "All"
+                    ]
+                  },
+                  "applications": {
+                    "includeApplications": [
+                      "All"
+                    ]
+                  },
+                  "clientAppTypes": [
+                    "exchangeActiveSync",
+                    "other"
+                  ]
+                },
+                "grantControls": {
+                  "operator": "OR",
+                  "builtInControls": [
+                    "block"
+                  ]
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000f03",
+                "displayName": "Require a compliant device",
+                "state": "enabledForReportingButNotEnforced",
+                "conditions": {
+                  "users": {
+                    "includeUsers": [
+                      "All"
+                    ]
+                  },
+                  "applications": {
+                    "includeApplications": [
+                      "All"
+                    ]
+                  },
+                  "clientAppTypes": [
+                    "browser",
+                    "mobileAppsAndDesktopClients"
+                  ]
+                },
+                "grantControls": {
+                  "operator": "OR",
+                  "builtInControls": [
+                    "compliantDevice"
+                  ]
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000f04",
+                "displayName": "Require MFA for the admin portal",
+                "state": "enabledForReportingButNotEnforced",
+                "conditions": {
+                  "users": {
+                    "includeUsers": [
+                      "All"
+                    ]
+                  },
+                  "applications": {
+                    "includeApplications": [
+                      "00000000-0000-4000-8000-0000000000e02"
+                    ]
+                  },
+                  "clientAppTypes": [
+                    "all"
+                  ]
+                },
+                "grantControls": {
+                  "operator": "OR",
+                  "builtInControls": [
+                    "mfa"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "namedLocations",
+      "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/namedLocations",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/identity/conditionalAccess/namedLocations",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#namedLocations",
+            "value": []
+          }
+        }
+      ]
+    },
+    {
+      "key": "authenticationStrengthPolicies",
+      "url": "https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#authenticationStrengthPolicies",
+            "value": []
+          }
+        }
+      ]
+    },
+    {
+      "key": "users",
+      "url": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,userType,externalUserState,accountEnabled&$top=999",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000a1",
+                "displayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userType": "Member",
+                "accountEnabled": true
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000a2",
+                "displayName": "Example User Two",
+                "userPrincipalName": "user.two@example.invalid",
+                "userType": "Member",
+                "accountEnabled": true
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000a3",
+                "displayName": "Example User Three",
+                "userPrincipalName": "user.three@example.invalid",
+                "userType": "Member",
+                "accountEnabled": true
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000a4",
+                "displayName": "=HYPERLINK(\"http://example.invalid/x\")",
+                "userPrincipalName": "=HYPERLINK(\"http://example.invalid/x\")",
+                "userType": "Member",
+                "accountEnabled": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "roleDefinitions",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions?$select=id,displayName,templateId",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions?$select=id,displayName,templateId",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#roleDefinitions",
+            "value": []
+          }
+        }
+      ]
+    },
+    {
+      "key": "roleAssignmentScheduleInstances",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#roleAssignmentScheduleInstances",
+            "value": []
+          }
+        }
+      ]
+    },
+    {
+      "key": "roleEligibilityScheduleInstances",
+      "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#roleEligibilityScheduleInstances",
+            "value": []
+          }
+        }
+      ]
+    },
+    {
+      "key": "signIns",
+      "url": "https://graph.microsoft.com/v1.0/auditLogs/signIns?$filter=createdDateTime%20ge%202026-12-07T00:00:00Z",
+      "status": "complete",
+      "pages": [
+        {
+          "url": "https://graph.microsoft.com/v1.0/auditLogs/signIns?$filter=createdDateTime%20ge%202026-12-07T00:00:00Z",
+          "body": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#signIns",
+            "value": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000b01",
+                "createdDateTime": "2026-12-07T08:00:00Z",
+                "userDisplayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a1",
+                "appId": "00000000-0000-4000-8000-0000000000e01",
+                "appDisplayName": "Example Mail",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "IMAP",
+                "correlationId": "00000000-0000-4000-8000-0000000000c01",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 10",
+                  "browser": "",
+                  "isCompliant": false,
+                  "isManaged": false,
+                  "trustType": ""
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b02",
+                "createdDateTime": "2026-12-09T08:05:00Z",
+                "userDisplayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a1",
+                "appId": "00000000-0000-4000-8000-0000000000e01",
+                "appDisplayName": "Example Mail",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "IMAP",
+                "correlationId": "00000000-0000-4000-8000-0000000000c02",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 10",
+                  "browser": "",
+                  "isCompliant": false,
+                  "isManaged": false,
+                  "trustType": ""
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b03",
+                "createdDateTime": "2026-12-08T09:00:00Z",
+                "userDisplayName": "Example User Two",
+                "userPrincipalName": "user.two@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a2",
+                "appId": "00000000-0000-4000-8000-0000000000e02",
+                "appDisplayName": "Example Portal",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Browser",
+                "correlationId": "00000000-0000-4000-8000-0000000000c03",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlySuccess",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "MacOs",
+                  "browser": "",
+                  "isCompliant": false,
+                  "isManaged": false,
+                  "trustType": ""
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b04",
+                "createdDateTime": "2026-12-10T09:30:00Z",
+                "userDisplayName": "Example User Two",
+                "userPrincipalName": "user.two@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a2",
+                "appId": "00000000-0000-4000-8000-0000000000e02",
+                "appDisplayName": "Example Portal",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Browser",
+                "correlationId": "00000000-0000-4000-8000-0000000000c04",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "medium",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlySuccess",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "MacOs",
+                  "browser": "",
+                  "isCompliant": false,
+                  "isManaged": false,
+                  "trustType": ""
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b05",
+                "createdDateTime": "2026-12-11T10:00:00Z",
+                "userDisplayName": "=HYPERLINK(\"http://example.invalid/x\")",
+                "userPrincipalName": "=HYPERLINK(\"http://example.invalid/x\")",
+                "userId": "00000000-0000-4000-8000-0000000000a4",
+                "appId": "00000000-0000-4000-8000-0000000000e03",
+                "appDisplayName": "<script>alert(1)</script>",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Exchange ActiveSync",
+                "correlationId": "00000000-0000-4000-8000-0000000000c05",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ]
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b06",
+                "createdDateTime": "2026-12-12T11:00:00Z",
+                "userDisplayName": "Example User Three",
+                "userPrincipalName": "user.three@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a3",
+                "appId": "00000000-0000-4000-8000-0000000000e01",
+                "appDisplayName": "Example Mail",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Mobile Apps and Desktop clients",
+                "correlationId": "00000000-0000-4000-8000-0000000000c06",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyInterrupted",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 11",
+                  "browser": "",
+                  "isCompliant": false,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b07",
+                "createdDateTime": "2026-12-13T11:30:00Z",
+                "userDisplayName": "Example User Three",
+                "userPrincipalName": "user.three@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a3",
+                "appId": "00000000-0000-4000-8000-0000000000e02",
+                "appDisplayName": "Example Portal",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Browser",
+                "correlationId": "00000000-0000-4000-8000-0000000000c07",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlySuccess",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlySuccess",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 11",
+                  "browser": "",
+                  "isCompliant": true,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b08",
+                "createdDateTime": "2026-12-14T07:00:00Z",
+                "userDisplayName": "Example User Two",
+                "userPrincipalName": "user.two@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a2",
+                "appId": "00000000-0000-4000-8000-0000000000e02",
+                "appDisplayName": "Example Portal",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Browser",
+                "correlationId": "00000000-0000-4000-8000-0000000000c08",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ],
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 11",
+                  "browser": "",
+                  "isCompliant": true,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                }
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b09",
+                "createdDateTime": "2026-12-14T12:00:00Z",
+                "userDisplayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a1",
+                "appId": "00000000-0000-4000-8000-0000000000e01",
+                "appDisplayName": "Example Mail",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Other clients",
+                "correlationId": "00000000-0000-4000-8000-0000000000c09",
+                "conditionalAccessStatus": "notApplied",
+                "isInteractive": false,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyFailure",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

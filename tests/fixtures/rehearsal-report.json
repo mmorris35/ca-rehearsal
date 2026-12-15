@@ -1,0 +1,316 @@
+{
+  "schemaVersion": 2,
+  "view": "rehearsal",
+  "readiness": {
+    "verdict": "no",
+    "daysOfData": 8,
+    "minimumDays": 7,
+    "unexplainedOrAmbiguous": 1,
+    "fixFirst": 3,
+    "intended": 3,
+    "signInsRead": "complete"
+  },
+  "signIns": 9,
+  "countedSignIns": 8,
+  "coverage": "interactive user sign-ins only (the v1.0 sign-ins read); non-interactive, service principal and managed identity sign-ins are not read",
+  "policies": [
+    {
+      "id": "00000000-0000-4000-8000-0000000000f02",
+      "name": "Block legacy authentication",
+      "listed": true,
+      "groups": 3,
+      "wouldBlock": 4,
+      "wouldChallenge": 0
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000000f03",
+      "name": "Require a compliant device",
+      "listed": true,
+      "groups": 4,
+      "wouldBlock": 3,
+      "wouldChallenge": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000000f04",
+      "name": "Require MFA for the admin portal",
+      "listed": true,
+      "groups": 0,
+      "wouldBlock": 0,
+      "wouldChallenge": 0
+    }
+  ],
+  "groups": [
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f02",
+        "policyName": "Block legacy authentication",
+        "userId": "00000000-0000-4000-8000-0000000000a1",
+        "userName": "user.one@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e01",
+        "appName": "Example Mail",
+        "clientAppUsed": "IMAP",
+        "interactive": true,
+        "device": {
+          "compliant": false,
+          "managed": false,
+          "trustType": null,
+          "operatingSystem": "Windows 10"
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "none"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 2,
+      "wouldBlock": 2,
+      "wouldChallenge": 0,
+      "firstSeen": "2026-12-07T08:00:00Z",
+      "lastSeen": "2026-12-09T08:05:00Z",
+      "explanation": {
+        "kind": "cause",
+        "id": "legacy-client",
+        "outcome": "intended",
+        "cause": "The sign-in used a legacy authentication client, which cannot do multifactor authentication.",
+        "fix": "No fix is needed: blocking legacy authentication is what the policy is for. Move the user to a modern client if they still need the service."
+      }
+    },
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f02",
+        "policyName": "Block legacy authentication",
+        "userId": "00000000-0000-4000-8000-0000000000a1",
+        "userName": "user.one@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e01",
+        "appName": "Example Mail",
+        "clientAppUsed": "Other clients",
+        "interactive": false,
+        "device": {
+          "compliant": null,
+          "managed": null,
+          "trustType": null,
+          "operatingSystem": null
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "none"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 1,
+      "wouldBlock": 1,
+      "wouldChallenge": 0,
+      "firstSeen": "2026-12-14T12:00:00Z",
+      "lastSeen": "2026-12-14T12:00:00Z",
+      "explanation": {
+        "kind": "cause",
+        "id": "legacy-client",
+        "outcome": "intended",
+        "cause": "The sign-in used a legacy authentication client, which cannot do multifactor authentication.",
+        "fix": "No fix is needed: blocking legacy authentication is what the policy is for. Move the user to a modern client if they still need the service."
+      }
+    },
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f02",
+        "policyName": "Block legacy authentication",
+        "userId": "00000000-0000-4000-8000-0000000000a4",
+        "userName": "=HYPERLINK(\"http://example.invalid/x\")",
+        "appId": "00000000-0000-4000-8000-0000000000e03",
+        "appName": "<script>alert(1)</script>",
+        "clientAppUsed": "Exchange ActiveSync",
+        "interactive": true,
+        "device": {
+          "compliant": null,
+          "managed": null,
+          "trustType": null,
+          "operatingSystem": null
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "none"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 1,
+      "wouldBlock": 1,
+      "wouldChallenge": 0,
+      "firstSeen": "2026-12-11T10:00:00Z",
+      "lastSeen": "2026-12-11T10:00:00Z",
+      "explanation": {
+        "kind": "cause",
+        "id": "legacy-client",
+        "outcome": "intended",
+        "cause": "The sign-in used a legacy authentication client, which cannot do multifactor authentication.",
+        "fix": "No fix is needed: blocking legacy authentication is what the policy is for. Move the user to a modern client if they still need the service."
+      }
+    },
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f03",
+        "policyName": "Require a compliant device",
+        "userId": "00000000-0000-4000-8000-0000000000a2",
+        "userName": "user.two@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "interactive": true,
+        "device": {
+          "compliant": false,
+          "managed": false,
+          "trustType": null,
+          "operatingSystem": "MacOs"
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "medium"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 1,
+      "wouldBlock": 1,
+      "wouldChallenge": 0,
+      "firstSeen": "2026-12-10T09:30:00Z",
+      "lastSeen": "2026-12-10T09:30:00Z",
+      "explanation": {
+        "kind": "cause",
+        "id": "unmanaged-device",
+        "outcome": "fix-first",
+        "cause": "The sign-in came from a device that is neither managed nor compliant, so a policy that requires a compliant or managed device blocks it.",
+        "fix": "Enroll the device (or register it and make it compliant) before the policy is enforced; otherwise this user is locked out."
+      }
+    },
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f03",
+        "policyName": "Require a compliant device",
+        "userId": "00000000-0000-4000-8000-0000000000a2",
+        "userName": "user.two@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "interactive": true,
+        "device": {
+          "compliant": false,
+          "managed": false,
+          "trustType": null,
+          "operatingSystem": "MacOs"
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "none"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 1,
+      "wouldBlock": 1,
+      "wouldChallenge": 0,
+      "firstSeen": "2026-12-08T09:00:00Z",
+      "lastSeen": "2026-12-08T09:00:00Z",
+      "explanation": {
+        "kind": "cause",
+        "id": "unmanaged-device",
+        "outcome": "fix-first",
+        "cause": "The sign-in came from a device that is neither managed nor compliant, so a policy that requires a compliant or managed device blocks it.",
+        "fix": "Enroll the device (or register it and make it compliant) before the policy is enforced; otherwise this user is locked out."
+      }
+    },
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f03",
+        "policyName": "Require a compliant device",
+        "userId": "00000000-0000-4000-8000-0000000000a2",
+        "userName": "user.two@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "interactive": true,
+        "device": {
+          "compliant": true,
+          "managed": true,
+          "trustType": "Azure AD joined",
+          "operatingSystem": "Windows 11"
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "none"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 1,
+      "wouldBlock": 1,
+      "wouldChallenge": 0,
+      "firstSeen": "2026-12-14T07:00:00Z",
+      "lastSeen": "2026-12-14T07:00:00Z",
+      "explanation": {
+        "kind": "unexplained"
+      }
+    },
+    {
+      "key": {
+        "policyId": "00000000-0000-4000-8000-0000000000f03",
+        "policyName": "Require a compliant device",
+        "userId": "00000000-0000-4000-8000-0000000000a3",
+        "userName": "user.three@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e01",
+        "appName": "Example Mail",
+        "clientAppUsed": "Mobile Apps and Desktop clients",
+        "interactive": true,
+        "device": {
+          "compliant": false,
+          "managed": true,
+          "trustType": "Azure AD joined",
+          "operatingSystem": "Windows 11"
+        },
+        "compliantNetwork": "notRead",
+        "signInRisk": {
+          "read": "none"
+        },
+        "userRisk": {
+          "read": "none"
+        },
+        "namedLocation": "notRead"
+      },
+      "signIns": 1,
+      "wouldBlock": 0,
+      "wouldChallenge": 1,
+      "firstSeen": "2026-12-12T11:00:00Z",
+      "lastSeen": "2026-12-12T11:00:00Z",
+      "explanation": {
+        "kind": "cause",
+        "id": "managed-not-compliant",
+        "outcome": "fix-first",
+        "cause": "The sign-in came from a managed device that is not compliant, so a policy that requires a compliant device blocks it.",
+        "fix": "Bring the device back to compliance (or fix the compliance policy) before the policy is enforced."
+      }
+    }
+  ],
+  "notRead": [
+    {
+      "column": "compliantNetwork",
+      "why": "No v1.0 signIn property marks traffic through the compliant network, and the beta property was not confirmed at build time. Not read."
+    },
+    {
+      "column": "namedLocation",
+      "why": "The named-location result (beta networkLocationDetail) exists in the beta changelog, but its properties were not confirmed at build time. Not read."
+    }
+  ]
+}
