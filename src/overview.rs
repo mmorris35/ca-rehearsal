@@ -4,7 +4,7 @@
 //! script only shows, hides and selects what this module wrote.
 
 use crate::coverage::{CoverageReport, OutcomeRow, PairOutcome, Trace, TraceEntry, TraceResult};
-use crate::rehearsal::{Explanation, Group, RehearsalReport, Verdict};
+use crate::rehearsal::{Explanation, Group, RehearsalReport, Standing, Verdict};
 use crate::signin::{combine_results, CanBeMet, Outcome, PolicyResult};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -934,8 +934,12 @@ pub struct FixPerson {
     pub app: String,
     pub device: String,
     pub sign_ins: usize,
-    pub would_block: usize,
-    pub would_challenge: usize,
+    /// Sign-ins by standing, from the pattern (`groups[]`), never from the log result alone.
+    pub blocked: usize,
+    pub prompted: usize,
+    pub cant_tell: usize,
+    /// The pattern's standing: the one classifier's answer for this person here.
+    pub standing: Standing,
     /// The line as the page prints it, after the name.
     pub text: String,
 }
@@ -963,8 +967,9 @@ pub struct FixItem {
     /// Distinct people in this item.
     pub people_count: usize,
     pub sign_ins: usize,
-    pub would_block: usize,
-    pub would_challenge: usize,
+    pub blocked: usize,
+    pub prompted: usize,
+    pub cant_tell: usize,
     /// The positions in `groups[]` this item was built from.
     pub group_indexes: Vec<usize>,
     /// Most blocked first.
@@ -978,8 +983,9 @@ pub struct WhoRow {
     pub user_id: String,
     pub user_name: String,
     pub sign_ins: usize,
-    pub would_block: usize,
-    pub would_challenge: usize,
+    pub blocked: usize,
+    pub prompted: usize,
+    pub cant_tell: usize,
     /// One-based item numbers in the fix list.
     pub items: Vec<usize>,
     /// The item numbers as the page prints them, for example `fix 1, needs a look 3`.
@@ -998,12 +1004,18 @@ pub struct FixesView {
     /// The prompt sentence, for example `1 person would get a new sign-in prompt (MFA or
     /// device check)`: the people who are only prompted, never blocked.
     pub prompt: String,
-    /// Distinct people with at least one would-block sign-in in a fix-first or needs-a-look
-    /// item (N). An unexplained block counts.
+    /// The can't-tell sentence, for example `1 person: can't tell yet`: the people with a
+    /// can't-tell pattern and no blocked one. Ready to enforce stays "no" while there is one.
+    pub cant_tell: String,
+    /// Distinct people with at least one blocked sign-in in a fix-first or needs-a-look item
+    /// (N). An unexplained block counts, and so does a lock-out the replay finds behind a
+    /// `reportOnlyInterrupted` (the requirement cannot be met).
     pub affected_people: usize,
     /// Distinct people in the fix-first and needs-a-look items who are only prompted (P).
     /// Nobody is in both N and P.
     pub prompted_people: usize,
+    /// Distinct people in those items with a can't-tell pattern and no blocked one (C).
+    pub cant_tell_people: usize,
     /// The fix-first items that unblock someone (M).
     pub fix_first_items: usize,
     /// The fix-first items that only remove a new sign-in prompt.
@@ -1029,8 +1041,9 @@ pub struct PolicyRow {
     pub listed: bool,
     /// The sign-in patterns (the library's `groups` count for this policy).
     pub patterns: usize,
-    pub would_block: usize,
-    pub would_challenge: usize,
+    pub blocked: usize,
+    pub prompted: usize,
+    pub cant_tell: usize,
     /// Distinct people.
     pub people: usize,
     /// Patterns by explanation.
@@ -1053,11 +1066,25 @@ fn kind_rank(kind: &str) -> u8 {
     }
 }
 
-fn would_text(would_block: usize, would_challenge: usize) -> String {
-    match (would_block, would_challenge) {
-        (0, c) => format!("{c} would be asked for MFA"),
-        (b, 0) => format!("{b} would be blocked"),
-        (b, c) => format!("{b} would be blocked and {c} asked for MFA"),
+/// The standing counts in words: `2 would be blocked, 1 asked for MFA and 1 can't tell`.
+fn standing_text(blocked: usize, prompted: usize, cant_tell: usize) -> String {
+    let mut parts = Vec::new();
+    if blocked > 0 {
+        parts.push(format!("{blocked} would be blocked"));
+    }
+    if prompted > 0 {
+        parts.push(format!("{prompted} would be asked for MFA"));
+    }
+    if cant_tell > 0 {
+        parts.push(format!("{cant_tell} can't tell"));
+    }
+    match parts.len() {
+        0 => "nothing would change".to_string(),
+        1 => parts.remove(0),
+        _ => {
+            let last = parts.pop().unwrap_or_default();
+            format!("{} and {last}", parts.join(", "))
+        }
     }
 }
 
@@ -1077,10 +1104,9 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
     // The grouping key: kind rank, cause id, policy id, and the position for the one-per-pattern
     // kinds (None for a cause row, so its patterns merge).
     let mut by_key: BTreeMap<(u8, String, String, Option<usize>), Vec<usize>> = BTreeMap::new();
+    // Every pattern in `groups[]` counts: the classifier already left out the sign-ins that do
+    // not (see `rehearsal::standing`).
     for (i, g) in r.groups.iter().enumerate() {
-        if g.would_block + g.would_challenge == 0 {
-            continue;
-        }
         let key = match &g.explanation {
             Explanation::Cause(c) => (
                 kind_rank(g.explanation.word()),
@@ -1127,12 +1153,16 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
                 ),
             };
             let people_count = distinct_people(groups.iter().copied());
-            let would_block: usize = groups.iter().map(|g| g.would_block).sum();
-            let would_challenge: usize = groups.iter().map(|g| g.would_challenge).sum();
+            let blocked: usize = groups.iter().map(|g| g.blocked).sum();
+            let prompted: usize = groups.iter().map(|g| g.prompted).sum();
+            let cant_tell: usize = groups.iter().map(|g| g.cant_tell).sum();
             let sign_ins: usize = groups.iter().map(|g| g.sign_ins).sum();
             let badge = match kind {
-                "fix-first" if would_block > 0 => {
+                "fix-first" if blocked > 0 => {
                     format!("{} locked out otherwise", people(people_count))
+                }
+                "fix-first" if cant_tell > 0 => {
+                    format!("{}, can't tell yet", people(people_count))
                 }
                 "fix-first" => format!("{} asked for MFA otherwise", people(people_count)),
                 "needs-a-look" => format!("{}, needs a look", people(people_count)),
@@ -1146,21 +1176,24 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
                     app: g.key.app_name.clone(),
                     device: device_text(g),
                     sign_ins: g.sign_ins,
-                    would_block: g.would_block,
-                    would_challenge: g.would_challenge,
+                    blocked: g.blocked,
+                    prompted: g.prompted,
+                    cant_tell: g.cant_tell,
+                    standing: g.standing.clone(),
                     text: format!(
-                        "{} on {}: {}, {}",
+                        "{} on {}: {}, {}{}",
                         g.key.app_name,
                         device_text(g),
                         plural(g.sign_ins, "sign-in", "sign-ins"),
-                        would_text(g.would_block, g.would_challenge)
+                        standing_text(g.blocked, g.prompted, g.cant_tell),
+                        standing_note(g)
                     ),
                 })
                 .collect();
             people.sort_by(|a, b| {
-                b.would_block
-                    .cmp(&a.would_block)
-                    .then(b.would_challenge.cmp(&a.would_challenge))
+                b.blocked
+                    .cmp(&a.blocked)
+                    .then(b.prompted.cmp(&a.prompted))
                     .then(a.user_name.cmp(&b.user_name))
                     .then(a.app.cmp(&b.app))
                     .then(a.device.cmp(&b.device))
@@ -1173,11 +1206,12 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
                 title,
                 why,
                 badge,
-                unblocks: would_block > 0,
+                unblocks: blocked > 0,
                 people_count,
                 sign_ins,
-                would_block,
-                would_challenge,
+                blocked,
+                prompted,
+                cant_tell,
                 group_indexes: idx,
                 people,
             }
@@ -1188,7 +1222,7 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
             .cmp(&kind_rank(b.kind))
             .then(b.unblocks.cmp(&a.unblocks))
             .then(b.people_count.cmp(&a.people_count))
-            .then(b.would_block.cmp(&a.would_block))
+            .then(b.blocked.cmp(&a.blocked))
             .then(a.cause_id.cmp(&b.cause_id))
             .then(a.policy_id.cmp(&b.policy_id))
             .then(a.group_indexes.cmp(&b.group_indexes))
@@ -1199,8 +1233,9 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
 /// The people in the fix-first and needs-a-look items, split: the ones with at least one
 /// would-block sign-in (N, "would lose access") and the ones who are only prompted (P). A
 /// person blocked in one item and prompted in another is in N only.
-pub fn blocked_and_prompted_people(items: &[FixItem]) -> (usize, usize) {
+pub fn blocked_and_prompted_people(items: &[FixItem]) -> (usize, usize, usize) {
     let mut blocked = std::collections::BTreeSet::new();
+    let mut cant_tell = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     for p in items
         .iter()
@@ -1208,11 +1243,32 @@ pub fn blocked_and_prompted_people(items: &[FixItem]) -> (usize, usize) {
         .flat_map(|it| it.people.iter())
     {
         seen.insert(p.user_id.as_str());
-        if p.would_block > 0 {
-            blocked.insert(p.user_id.as_str());
+        match p.standing {
+            Standing::Blocked => {
+                blocked.insert(p.user_id.as_str());
+            }
+            Standing::CantTell { .. } => {
+                cant_tell.insert(p.user_id.as_str());
+            }
+            Standing::Prompted => {}
         }
     }
-    (blocked.len(), seen.len() - blocked.len())
+    let c = cant_tell.difference(&blocked).count();
+    (blocked.len(), seen.len() - blocked.len() - c, c)
+}
+
+/// The note after a pattern's counts when the standing is not the log's word: a lock-out the
+/// replay found behind an interruption, or a can't-tell with its reason.
+fn standing_note(g: &Group) -> String {
+    match &g.standing {
+        Standing::Blocked if g.would_block == 0 => {
+            " (the log says asked for more; the replay says the requirement cannot be met, so \
+             this is a lock-out)"
+                .to_string()
+        }
+        Standing::CantTell { reason } => format!(" ({reason})"),
+        _ => String::new(),
+    }
 }
 
 /// The verdict sentence: N counts DISTINCT people with a would-block sign-in across the
@@ -1220,7 +1276,7 @@ pub fn blocked_and_prompted_people(items: &[FixItem]) -> (usize, usize) {
 /// is not in N); M is the number of fix-first items that unblock someone. Blocked only: a new
 /// MFA or device prompt is not losing access, so it goes in the prompt sentence instead.
 pub fn verdict_sentence(items: &[FixItem]) -> String {
-    let (n, _) = blocked_and_prompted_people(items);
+    let (n, _, c) = blocked_and_prompted_people(items);
     let m = items
         .iter()
         .filter(|it| it.kind == "fix-first" && it.unblocks)
@@ -1230,6 +1286,10 @@ pub fn verdict_sentence(items: &[FixItem]) -> String {
         .filter(|it| it.kind == "needs-a-look" && it.unblocks)
         .count();
     match (n, m, k) {
+        (0, _, _) if c > 0 => format!(
+            "Nobody is known to lose access yet; {} can't tell",
+            people(c)
+        ),
         (0, _, _) => "Nobody would lose access; nothing to do first".to_string(),
         (n, 0, k) => format!(
             "{} would lose access; look at {} first",
@@ -1253,12 +1313,26 @@ pub fn verdict_sentence(items: &[FixItem]) -> String {
 /// The prompt sentence: P counts DISTINCT people in the fix-first and needs-a-look items who
 /// would only be asked for MFA or a device check, never blocked.
 pub fn prompt_sentence(items: &[FixItem]) -> String {
-    let (_, p) = blocked_and_prompted_people(items);
+    let (_, p, _) = blocked_and_prompted_people(items);
     match p {
         0 => "Nobody would get a new sign-in prompt (MFA or device check)".to_string(),
         p => format!(
             "{} would get a new sign-in prompt (MFA or device check)",
             people(p)
+        ),
+    }
+}
+
+/// The can't-tell sentence: C counts DISTINCT people in the fix-first and needs-a-look items
+/// with a can't-tell pattern and no blocked one. Printed every time, so a zero is visible.
+pub fn cant_tell_sentence(items: &[FixItem]) -> String {
+    let (_, _, c) = blocked_and_prompted_people(items);
+    match c {
+        0 => "Nobody is left as can't tell".to_string(),
+        c => format!(
+            "{}: can't tell yet (the log and the replay disagree, or the replay could not \
+             decide); not ready to enforce until this is looked at",
+            people(c)
         ),
     }
 }
@@ -1286,8 +1360,10 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
             verdict_key: "notDecided",
             symbol: "?",
             prompt: String::new(),
+            cant_tell: String::new(),
             affected_people: 0,
             prompted_people: 0,
+            cant_tell_people: 0,
             fix_first_items: 0,
             prompt_only_items: 0,
             needs_a_look_items: 0,
@@ -1332,14 +1408,16 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
                 user_id: p.user_id.clone(),
                 user_name: p.user_name.clone(),
                 sign_ins: 0,
-                would_block: 0,
-                would_challenge: 0,
+                blocked: 0,
+                prompted: 0,
+                cant_tell: 0,
                 items: Vec::new(),
                 items_text: String::new(),
             });
             row.sign_ins += p.sign_ins;
-            row.would_block += p.would_block;
-            row.would_challenge += p.would_challenge;
+            row.blocked += p.blocked;
+            row.prompted += p.prompted;
+            row.cant_tell += p.cant_tell;
             if !row.items.contains(&(n + 1)) {
                 row.items.push(n + 1);
             }
@@ -1362,9 +1440,9 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
             .join(", ");
     }
     who.sort_by(|a, b| {
-        b.would_block
-            .cmp(&a.would_block)
-            .then(b.would_challenge.cmp(&a.would_challenge))
+        b.blocked
+            .cmp(&a.blocked)
+            .then(b.prompted.cmp(&a.prompted))
             .then(a.user_name.cmp(&b.user_name))
     });
     let others = report
@@ -1381,14 +1459,17 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
             plural(n, "enabled account", "enabled accounts")
         ),
     };
-    let (affected_people, prompted_people) = blocked_and_prompted_people(&items);
+    let (affected_people, prompted_people, cant_tell_people) =
+        blocked_and_prompted_people(&items);
     FixesView {
         verdict: verdict_sentence(&items),
         verdict_key: sw.key,
         symbol: sw.symbol,
         prompt: prompt_sentence(&items),
+        cant_tell: cant_tell_sentence(&items),
         affected_people,
         prompted_people,
+        cant_tell_people,
         fix_first_items: items
             .iter()
             .filter(|it| it.kind == "fix-first" && it.unblocks)
@@ -1424,18 +1505,19 @@ pub fn policy_rows(r: &RehearsalReport) -> Vec<PolicyRow> {
                 policy_name: p.name.clone(),
                 listed: p.listed,
                 patterns: p.groups,
-                would_block: p.would_block,
-                would_challenge: p.would_challenge,
+                blocked: p.blocked,
+                prompted: p.prompted,
+                cant_tell: p.cant_tell,
                 people: people_n,
                 intended: count("intended"),
                 fix_first: count("fix-first"),
                 needs_a_look: count("unexplained") + count("ambiguous"),
-                hit_text: if p.would_block + p.would_challenge == 0 {
+                hit_text: if p.blocked + p.prompted + p.cant_tell == 0 {
                     "nothing: no sign-in in the window would change".to_string()
                 } else {
                     format!(
                         "{}, {}",
-                        would_text(p.would_block, p.would_challenge),
+                        standing_text(p.blocked, p.prompted, p.cant_tell),
                         people(people_n)
                     )
                 },
@@ -1531,19 +1613,26 @@ pub struct People {
 fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, String) {
     let pair = PairOutcome::from(p.outcome.clone());
     let e = ending(&pair, &p.can_be_met);
-    let state = if matches!(p.can_be_met, Some(CanBeMet::No { .. })) {
-        "red"
-    } else if matches!(p.can_be_met, Some(CanBeMet::Unknown { .. })) {
-        "grey"
-    } else {
-        match p.outcome {
+    // The classifier's standing, when it has one, decides the colour; the replay's outcome
+    // and can-be-met decide only where the classifier counts nothing (today's ending, or a
+    // with-on ending that passes).
+    let state = match &p.standing {
+        Some(Standing::Blocked) => "red",
+        Some(Standing::Prompted) => "yellow",
+        Some(Standing::CantTell { .. }) => "grey",
+        None if matches!(p.can_be_met, Some(CanBeMet::No { .. })) => "red",
+        None if matches!(p.can_be_met, Some(CanBeMet::Unknown { .. })) => "grey",
+        None => match p.outcome {
             Outcome::Blocked => "red",
             Outcome::NothingRequired => "green",
             Outcome::MfaOnly | Outcome::DeviceOnly | Outcome::MfaPlusDevice => "yellow",
             Outcome::NotEvaluated { .. } => "grey",
-        }
+        },
     };
-    let text = match (&p.outcome, &p.can_be_met) {
+    let text = if let Some(Standing::CantTell { reason }) = &p.standing {
+        format!("can't tell: {reason}")
+    } else {
+        match (&p.outcome, &p.can_be_met) {
         (_, Some(CanBeMet::No { .. })) => format!("blocked in effect: {}", e.text),
         (_, Some(CanBeMet::Unknown { path })) => format!(
             "can't tell: {}, but whether this sign-in can meet it depends on {path}, which \
@@ -1563,6 +1652,7 @@ fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, S
             _,
         ) => {
             format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
+        }
         }
     };
     // A can't-tell ending wears the undecided swatch, whatever outcome it would otherwise have.

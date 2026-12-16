@@ -7,11 +7,11 @@
 //! test that proves a broken page fails it.
 
 use ca_rehearsal::coverage::{CoverageReport, ReadStatus};
-use ca_rehearsal::overview::{
+use ca_rehearsal::overview::{FixesView, People, 
     before_after, fixes_view, path_ending, people_view, BeforeAfter, FixesView, People,
 };
 use ca_rehearsal::paths::{sign_in_results, EndingPart, ObservedPath};
-use ca_rehearsal::rehearsal::{rehearsal, FieldTable};
+use ca_rehearsal::rehearsal::{rehearsal, FieldTable, Standing};
 use ca_rehearsal::report::{csp_hash, report_html_with_rehearsal};
 use ca_rehearsal::signin::{combine_results, CanBeMet, Outcome};
 use ca_rehearsal::{default_causes, Policy, RehearsalReport, StrengthCatalog};
@@ -468,13 +468,12 @@ fn details_cross_check(v: &BeforeAfter, r: &RehearsalReport) -> Result<(), Strin
     Ok(())
 }
 
-/// Check 4b: the Before / After rows agree with the Fixes tab's two headline lines. N ("would
-/// lose access", blocked only) is the distinct people with a would-block pattern (the log's
-/// reportOnlyFailure) that is not an intended block, and each of them has a path row that is red
-/// with on. P ("a new sign-in prompt") is the distinct people whose non-intended patterns are all
-/// prompts; each of them has a with-on row that is not green. Nobody is in both. (A P person may
-/// still have a red with-on row: the replay can say a device control "cannot be met" where the
-/// log said interrupted, as user.three's Example Mail path does; which word wins is open.)
+/// Check 4b: the Before / After rows agree with the Fixes tab's headline lines. N ("would lose
+/// access", blocked only) is the distinct people with a non-intended pattern whose STANDING is
+/// blocked (the log's reportOnlyFailure, or an interruption the replay says cannot be met, as
+/// user.three's Example Mail path), and each of them has a path row that is red with on. P ("a
+/// new sign-in prompt") is the distinct people whose non-intended patterns are all prompted;
+/// each of them has a with-on row that is not green. Nobody is in both.
 fn headline_cross_check(
     v: &BeforeAfter,
     fx: &FixesView,
@@ -482,19 +481,34 @@ fn headline_cross_check(
 ) -> Result<(), String> {
     let mut n: BTreeSet<&str> = BTreeSet::new();
     let mut p: BTreeSet<&str> = BTreeSet::new();
+    let mut c: BTreeSet<&str> = BTreeSet::new();
     for g in r
         .groups
         .iter()
-        .filter(|g| g.would_block + g.would_challenge > 0 && g.explanation.word() != "intended")
+        .filter(|g| g.explanation.word() != "intended")
     {
         let user = g.key.user_id.as_str();
-        if g.would_block > 0 {
-            n.insert(user);
-        } else {
-            p.insert(user);
-        }
+        match g.standing {
+            Standing::Blocked => n.insert(user),
+            Standing::CantTell { .. } => c.insert(user),
+            Standing::Prompted => p.insert(user),
+        };
     }
-    let p: BTreeSet<&str> = p.difference(&n).copied().collect();
+    let c: BTreeSet<&str> = c.difference(&n).copied().collect();
+    let p: BTreeSet<&str> = p
+        .difference(&n)
+        .copied()
+        .collect::<BTreeSet<&str>>()
+        .difference(&c)
+        .copied()
+        .collect();
+    if fx.cant_tell_people != c.len() {
+        return Err(format!(
+            "Fixes says {} people are can't tell; {} people have a can't-tell pattern",
+            fx.cant_tell_people,
+            c.len()
+        ));
+    }
     if fx.affected_people != n.len() {
         return Err(format!(
             "Fixes says {} people would lose access; {} people have a non-intended blocked pattern",
@@ -527,6 +541,79 @@ fn headline_cross_check(
                 "{user} gets a new prompt in Fixes but every path row of theirs is green with on"
             ));
         }
+    }
+    Ok(())
+}
+
+/// The class of a with-on state: what the Before / After and People tabs say about a path.
+fn class_of_state(state: &str) -> Result<&'static str, String> {
+    match state {
+        "red" => Ok("blocked"),
+        "grey" => Ok("can't tell"),
+        "yellow" => Ok("prompted"),
+        other => Err(format!("a counted pattern's path is {other} with on")),
+    }
+}
+
+/// Check 4c (one source for lock-outs): for every person in a non-intended Fixes item, the
+/// Fixes classification (the pattern's standing) equals the Before / After row's and the People
+/// tile's with-on class for that person and app. No tab disagrees, and none is green.
+fn class_check(fx: &FixesView, v: &BeforeAfter, people: &People) -> Result<(), String> {
+    let mut checked = 0;
+    for it in fx.items.iter().filter(|it| it.kind != "intended") {
+        for person in &it.people {
+            let want = person.standing.word();
+            let rows: Vec<&str> = v
+                .rows
+                .iter()
+                .filter(|row| row.user_id == person.user_id && row.app_name == person.app)
+                .map(|row| row.with_on.state)
+                .collect();
+            if rows.is_empty() {
+                return Err(format!(
+                    "{} in {} is in Fixes but has no Before / After row",
+                    person.user_name, person.app
+                ));
+            }
+            let worst = |states: &[&str]| -> Result<&'static str, String> {
+                let mut classes = Vec::new();
+                for st in states {
+                    classes.push(class_of_state(st)?);
+                }
+                let rank = |c: &str| match c {
+                    "blocked" => 0,
+                    "can't tell" => 1,
+                    _ => 2,
+                };
+                Ok(classes.into_iter().min_by_key(|c| rank(c)).unwrap_or("prompted"))
+            };
+            let got = worst(&rows)?;
+            if got != want {
+                return Err(format!(
+                    "{} in {}: Fixes says {want}, Before / After says {got}",
+                    person.user_name, person.app
+                ));
+            }
+            let tiles: Vec<&str> = people
+                .persons
+                .iter()
+                .filter(|pv| pv.user_id == person.user_id)
+                .flat_map(|pv| pv.tiles.iter())
+                .filter(|t| t.title.ends_with(&format!(": {}", person.app)))
+                .map(|t| t.with_on.state)
+                .collect();
+            let got = worst(&tiles)?;
+            if got != want {
+                return Err(format!(
+                    "{} in {}: Fixes says {want}, People says {got}",
+                    person.user_name, person.app
+                ));
+            }
+            checked += 1;
+        }
+    }
+    if checked == 0 {
+        return Err("no non-intended person to check".into());
     }
     Ok(())
 }
@@ -699,7 +786,10 @@ fn before_after_and_people_sentences_agree_with_the_details_tables() {
     // Before / After rows and the lock-out count say the same.
     let fx = fixes_view(&c, Some(&r));
     headline_cross_check(&v, &fx, &r).unwrap();
-    assert_eq!((fx.affected_people, fx.prompted_people), (1, 1));
+    assert_eq!(
+        (fx.affected_people, fx.prompted_people, fx.cant_tell_people),
+        (2, 0, 0)
+    );
     assert!(
         v.summary.ends_with("become a lock-out.") || v.summary.ends_with("becomes a lock-out."),
         "{}",
@@ -885,15 +975,21 @@ fn mutant_fixes_headline_counting_a_prompted_person_as_blocked_is_caught_by_head
     assert_eq!(
         headline_cross_check(&v, &fx, &r),
         Err(
-            "Fixes says 2 people would lose access; 1 people have a non-intended blocked pattern"
+            "Fixes says 3 people would lose access; 2 people have a non-intended blocked pattern"
                 .into()
         )
     );
     let mut fx = fixes_view(&c, Some(&r));
-    fx.prompted_people = 0;
+    fx.prompted_people = 1;
     assert_eq!(
         headline_cross_check(&v, &fx, &r),
-        Err("Fixes says 0 people get a new prompt; 1 people are only prompted".into())
+        Err("Fixes says 1 people get a new prompt; 0 people are only prompted".into())
+    );
+    let mut fx = fixes_view(&c, Some(&r));
+    fx.cant_tell_people = 1;
+    assert_eq!(
+        headline_cross_check(&v, &fx, &r),
+        Err("Fixes says 1 people are can't tell; 0 people have a can't-tell pattern".into())
     );
     // A blocked person shown as a prompt-only row with on is caught too.
     let fx = fixes_view(&c, Some(&r));
@@ -936,4 +1032,189 @@ fn mutant_changed_row_after_a_no_change_row_is_caught_by_before_after_check() {
     assert!(before_after_check(&v, panel(&html, "before-after"))
         .unwrap_err()
         .contains("changed row comes after"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// One source for lock-outs (the known issue of the Before / After PR): the replay's can-be-met
+// is carried into groups[] by the one classifier, so a reportOnlyInterrupted sign-in whose
+// requirement cannot be met is blocked on every tab.
+
+#[test]
+fn user_three_is_blocked_on_fixes_before_after_and_people_and_in_nobody_s_prompt_line() {
+    let (c, r, _, _) = reports();
+    let fx = fixes_view(&c, Some(&r));
+    let v = before_after(&c, Some(&r));
+    let p = people_view(&c, Some(&r));
+    class_check(&fx, &v, &p).unwrap();
+    headline_cross_check(&v, &fx, &r).unwrap();
+    let three = "00000000-0000-4000-8000-0000000000a3";
+    // The pattern: the log says interrupted, the replay says cannot be met, the standing is
+    // blocked.
+    let g = r.groups.iter().find(|g| g.key.user_id == three).unwrap();
+    assert_eq!((g.would_block, g.would_challenge), (0, 1), "the log's counts stay");
+    assert_eq!(g.can_be_met, ca_rehearsal::rehearsal::Met::No);
+    assert_eq!(g.standing, Standing::Blocked);
+    assert_eq!((g.blocked, g.prompted, g.cant_tell), (1, 0, 0));
+    // Fixes: in N, not P; the fix item unblocks; the person line says blocked and why.
+    assert_eq!(
+        (fx.affected_people, fx.prompted_people, fx.cant_tell_people),
+        (2, 0, 0)
+    );
+    assert_eq!(
+        fx.verdict,
+        "2 people would lose access; do these 2 things first"
+    );
+    assert_eq!(
+        fx.prompt,
+        "Nobody would get a new sign-in prompt (MFA or device check)"
+    );
+    let item = fx
+        .items
+        .iter()
+        .find(|it| it.people.iter().any(|p| p.user_id == three))
+        .unwrap();
+    assert_eq!(item.kind, "fix-first");
+    assert!(item.unblocks);
+    assert_eq!(item.badge, "1 person locked out otherwise");
+    let line = item.people.iter().find(|p| p.user_id == three).unwrap();
+    assert_eq!(line.standing, Standing::Blocked);
+    assert!(line.text.contains("1 would be blocked"), "{}", line.text);
+    assert!(line.text.contains("lock-out"), "{}", line.text);
+    // Who is affected: blocked 1, prompted 0.
+    let who = fx.who.iter().find(|w| w.user_id == three).unwrap();
+    assert_eq!((who.blocked, who.prompted, who.cant_tell), (1, 0, 0));
+    // Policies: the compliant-device row counts the lock-out as blocked.
+    let rows = policy_rows(&r);
+    let dev = rows.iter().find(|row| row.policy_id == P_DEVICE).unwrap();
+    assert_eq!((dev.blocked, dev.prompted, dev.cant_tell), (4, 0, 0));
+    assert!(dev.hit_text.starts_with("4 would be blocked, 2 people"), "{}", dev.hit_text);
+    // Before / After: red with on, and a lock-out in the summary count.
+    let row = v
+        .rows
+        .iter()
+        .find(|row| row.user_id == three && row.app_name == "Example Mail")
+        .unwrap();
+    assert_eq!(row.with_on.state, "red");
+    assert!(row.with_on.text.starts_with("blocked in effect"), "{}", row.with_on.text);
+    assert_eq!(v.lock_outs, 2);
+    // People: the tile is red.
+    let tile = p
+        .persons
+        .iter()
+        .find(|pv| pv.user_id == three)
+        .unwrap()
+        .tiles
+        .iter()
+        .find(|t| t.title.ends_with(": Example Mail"))
+        .unwrap();
+    assert_eq!(tile.with_on.state, "red");
+}
+
+/// A sign-in the log says passed under a report-only policy whose requirement the replay says
+/// cannot be met: the two sources disagree, so it is can't tell (grey) on every tab, never
+/// green and never a prompt, and ready to enforce stays no.
+#[test]
+fn success_with_cannot_be_met_is_cant_tell_on_every_tab_and_keeps_the_verdict_no() {
+    let (_, policies) = snapshot();
+    let mut s: Vec<Value> = (8..15)
+        .map(|day| {
+            let mut v = sign_in(
+                &format!("s{day}"),
+                "none",
+                &[(P_MFA, "success"), (P_DEVICE, "reportOnlySuccess")],
+            );
+            v["createdDateTime"] = json!(format!("2026-12-{day:02}T10:00:00Z"));
+            v
+        })
+        .collect();
+    let r = run(&s, &policies);
+    assert_eq!(r.groups.len(), 1);
+    let g = &r.groups[0];
+    assert_eq!((g.would_block, g.would_challenge), (0, 0));
+    assert_eq!(g.can_be_met, ca_rehearsal::rehearsal::Met::No);
+    assert!(matches!(g.standing, Standing::CantTell { .. }));
+    assert_eq!((g.blocked, g.prompted, g.cant_tell), (0, 0, 7));
+    assert_eq!(r.counted_sign_ins, 7);
+    assert_eq!(r.readiness.days_of_data, 7);
+    assert_eq!(r.readiness.cant_tell, 1);
+    assert_eq!(r.readiness.verdict, ca_rehearsal::Verdict::No);
+    let c = coverage();
+    let fx = fixes_view(&c, Some(&r));
+    let v = before_after(&c, Some(&r));
+    let p = people_view(&c, Some(&r));
+    class_check(&fx, &v, &p).unwrap();
+    headline_cross_check(&v, &fx, &r).unwrap();
+    assert_eq!(
+        (fx.affected_people, fx.prompted_people, fx.cant_tell_people),
+        (0, 0, 1)
+    );
+    assert_eq!(fx.verdict_key, "no");
+    assert!(fx.cant_tell.starts_with("1 person: can't tell yet"), "{}", fx.cant_tell);
+    assert_eq!(fx.verdict, "Nobody is known to lose access yet; 1 person can't tell");
+    let row = &v.rows[0];
+    assert_eq!(row.with_on.state, "grey");
+    assert!(
+        row.with_on.text.starts_with("can't tell: the log and the replay disagree"),
+        "{}",
+        row.with_on.text
+    );
+    // Mutant: the same disagreement shown green on Before / After is caught by the class check.
+    let mut green = before_after(&c, Some(&r));
+    green.rows[0].with_on.state = "green";
+    assert_eq!(
+        class_check(&fx, &green, &p),
+        Err("a counted pattern's path is green with on".into())
+    );
+    // Mutant: shown as a prompt (yellow) is caught too.
+    let mut yellow = before_after(&c, Some(&r));
+    yellow.rows[0].with_on.state = "yellow";
+    assert_eq!(
+        class_check(&fx, &yellow, &p),
+        Err("user.two@example.invalid in Example Portal: Fixes says can't tell, Before / After says prompted".into())
+    );
+    // The same sign-ins, with the replay agreeing (a compliant device): nothing is counted.
+    for v in &mut s {
+        v["deviceDetail"]["isCompliant"] = json!(true);
+        v["deviceDetail"]["isManaged"] = json!(true);
+    }
+    let r = run(&s, &policies);
+    assert!(r.groups.is_empty());
+    assert_eq!(r.readiness.cant_tell, 0);
+}
+
+#[test]
+fn mutant_before_after_reading_the_log_result_for_user_three_is_caught_by_class_check() {
+    let (c, r, _, _) = reports();
+    let fx = fixes_view(&c, Some(&r));
+    let p = people_view(&c, Some(&r));
+    let mut v = before_after(&c, Some(&r));
+    class_check(&fx, &v, &p).unwrap();
+    // The mutant: the row shows the log's word (asked for MFA, yellow) for user.three.
+    let row = v
+        .rows
+        .iter_mut()
+        .find(|row| row.user_name == "user.three@example.invalid" && row.app_name == "Example Mail")
+        .unwrap();
+    row.with_on.state = "yellow";
+    assert_eq!(
+        class_check(&fx, &v, &p),
+        Err("user.three@example.invalid in Example Mail: Fixes says blocked, Before / After says prompted".into())
+    );
+    // And the People tile alone.
+    let v = before_after(&c, Some(&r));
+    let mut p = people_view(&c, Some(&r));
+    let tile = p
+        .persons
+        .iter_mut()
+        .find(|pv| pv.user_name == "user.three@example.invalid")
+        .unwrap()
+        .tiles
+        .iter_mut()
+        .find(|t| t.title.ends_with(": Example Mail"))
+        .unwrap();
+    tile.with_on.state = "yellow";
+    assert_eq!(
+        class_check(&fx, &v, &p),
+        Err("user.three@example.invalid in Example Mail: Fixes says blocked, People says prompted".into())
+    );
 }
