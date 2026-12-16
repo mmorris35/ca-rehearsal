@@ -690,9 +690,11 @@ fn incomplete_policies_read_builds_no_report() {
 fn cases_come_from_the_tenants_named_locations() {
     let report = report_of(&fixture());
     assert_eq!(report.header.cases, 35 * 3 + 2);
-    let ip = "compliant/windows/browser/trustedNamedLocation/All/location=".to_string() + L1;
-    let country = "compliant/windows/browser/other/All/location=".to_string() + L2;
-    let outside = "compliant/windows/browser/other/All/outsideNamedLocations";
+    let ip = "compliant/windows/browser/trustedNamedLocation/anyOtherApplication/location="
+        .to_string()
+        + L1;
+    let country = "compliant/windows/browser/other/anyOtherApplication/location=".to_string() + L2;
+    let outside = "compliant/windows/browser/other/anyOtherApplication/outsideNamedLocations";
     let case = |id: &str| report.cases.iter().find(|c| c.id == id).unwrap();
     assert_eq!(case(&country).countries, ["ZZ"]);
     assert!(case(outside).outside_named_locations);

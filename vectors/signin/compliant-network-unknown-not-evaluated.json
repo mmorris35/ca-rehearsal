@@ -80,9 +80,17 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000032",
-        "condition": "conditions.locations.excludeLocations"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "conditions.locations.excludeLocations",
+            "policyId": "00000000-0000-0000-0000-000000000032",
+            "would": {
+              "kind": "block"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     }
   }

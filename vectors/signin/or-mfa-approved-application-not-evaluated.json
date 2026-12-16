@@ -74,9 +74,17 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000025",
-        "condition": "grantControls.builtInControls"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "grantControls.builtInControls",
+            "policyId": "00000000-0000-0000-0000-000000000025",
+            "would": {
+              "kind": "notKnown"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     }
   }

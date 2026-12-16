@@ -574,9 +574,15 @@ fn named_location_needs_a_location_id() {
     let r = run(&s, &cases(&kind_only));
     assert_eq!(
         rows(&r, U1)[0].outcome,
-        PairOutcome::NotEvaluated {
-            policy_id: P1.into(),
-            condition: "conditions.locations.excludeLocations".into()
+        PairOutcome::Partly {
+            decided: Box::new(PairOutcome::NothingRequired),
+            also_if: vec![ca_rehearsal::AlsoIf {
+                policy_id: P1.into(),
+                condition: "conditions.locations.excludeLocations".into(),
+                would: ca_rehearsal::Would::Require {
+                    requirement: Box::new(ca_rehearsal::Outcome::MfaOnly)
+                },
+            }],
         }
     );
     let named = format!("{kind_only}location = \"{L1}\"\n");
@@ -758,9 +764,13 @@ fn location_cases_decide_a_policy_that_names_a_location() {
     assert_eq!(outcome(ids[1]), PairOutcome::NothingRequired);
     assert_eq!(outcome(ids[2]), PairOutcome::NothingRequired);
     assert_eq!(r.bins.at_rest.not_evaluated, 0);
-    // The same policy against the default kind-only cases: not evaluated (the old reading).
+    // The same policy against the default kind-only cases: can't tell whether it applies, so
+    // nothing required unless it does (design delta v1 D2), never plain "nothing required".
     let r = run(&s, &cases(BROWSER_CASE));
-    assert!(rows(&r, U1)[0].outcome.is_not_evaluated());
+    assert!(matches!(
+        rows(&r, U1)[0].outcome,
+        PairOutcome::Partly { .. }
+    ));
 }
 
 fn group_role_snapshot(group_read: &str) -> TenantSnapshot {
@@ -853,4 +863,76 @@ fn non_user_members_are_counted_in_the_notes() {
         .iter()
         .any(|n| n.starts_with("group Mixed: 2 members that are not users")));
     assert_eq!(rows(&r, U1)[0].outcome, PairOutcome::MfaOnly);
+}
+
+// Design delta v1 D1, the real-tenant shape: MFA for all users and all applications except one, plus a
+// user-risk policy no generated case can decide. Before the split, the all-applications case made
+// the MFA policy "not apply" and every cell read not evaluated. After it, a sign-in to an
+// application no policy names is MFA (plus the risk policy, can't tell), and a sign-in to the
+// excluded application is nothing required (plus the risk policy, can't tell). No cell is not
+// evaluated.
+#[test]
+fn an_mfa_policy_that_excludes_one_app_still_covers_every_other_app() {
+    const X: &str = "00000000-0000-4000-8000-0000000000e1";
+    let mut mfa = policy(
+        P1,
+        "Require MFA",
+        json!({"includeUsers": ["All"]}),
+        &["mfa"],
+    );
+    mfa["conditions"]["applications"] =
+        json!({"includeApplications": ["All"], "excludeApplications": [X]});
+    let mut risk = policy(P2, "Risk", json!({"includeUsers": ["All"]}), &["mfa"]);
+    risk["conditions"]["userRiskLevels"] = json!(["high"]);
+    let s = snapshot(vec![mfa, risk], vec![user(U1, "Avery One")], json!({}));
+    let split = ca_rehearsal::split_all_applications(
+        cases(BROWSER_CASE),
+        &ca_rehearsal::excluded_applications(&s.policies),
+        10_000,
+    )
+    .unwrap();
+    assert_eq!(split.len(), 2);
+    let r = run(&s, &split);
+    let by_app = |app: &str| {
+        let case = split.iter().find(|c| c.application == app).unwrap();
+        r.outcomes
+            .iter()
+            .find(|o| o.case_id == case.id)
+            .unwrap()
+            .outcome
+            .clone()
+    };
+    let risk_mfa = || {
+        vec![ca_rehearsal::AlsoIf {
+            policy_id: P2.into(),
+            condition: "conditions.userRiskLevels".into(),
+            would: ca_rehearsal::Would::Require {
+                requirement: Box::new(ca_rehearsal::Outcome::MfaOnly),
+            },
+        }]
+    };
+    // The risk policy would add nothing on top of MFA, so the other-app cell is plain MFA.
+    assert_eq!(
+        by_app(ca_rehearsal::OTHER_APPLICATION),
+        PairOutcome::MfaOnly
+    );
+    assert_eq!(
+        by_app(X),
+        PairOutcome::Partly {
+            decided: Box::new(PairOutcome::NothingRequired),
+            also_if: risk_mfa(),
+        }
+    );
+    assert_eq!(r.bins.at_rest.not_evaluated, 0);
+    assert_eq!(
+        (r.bins.at_rest.mfa_only, r.bins.at_rest.partly_cant_tell),
+        (1, 1)
+    );
+    // Positive control: the unsplit all-applications case still asks "is every application
+    // covered?", which this tenant answers no: the MFA policy does not cover it.
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert!(matches!(
+        rows(&r, U1)[0].outcome,
+        PairOutcome::Partly { .. }
+    ));
 }

@@ -1,5 +1,5 @@
 {
-  "name": "can-be-met-none-when-not-evaluated",
+  "name": "can-be-met-of-the-decided-part-when-only-undecided",
   "policies": [
     {
       "id": "00000000-0000-0000-0000-000000000109",
@@ -75,11 +75,20 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000109",
-        "condition": "conditions.signInRiskLevels"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "conditions.signInRiskLevels",
+            "policyId": "00000000-0000-0000-0000-000000000109",
+            "would": {
+              "kind": "require",
+              "requirement": "mfaOnly"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     },
-    "canBeMet": null
+    "canBeMet": "yes"
   }
 }

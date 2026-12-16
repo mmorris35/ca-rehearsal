@@ -15,8 +15,9 @@ use ca_rehearsal::report::{
     groups_csv, matrix_csv, outcomes_csv, rehearsal_json, report_html_with_rehearsal, traces_json,
 };
 use ca_rehearsal::{
-    coverage, default_cases, default_causes, rehearsal, tenant_cases, EvaluateOptions, FieldTable,
-    RehearsalError, RehearsalReport, Settings, TooManyCases,
+    coverage, default_cases, default_causes, excluded_applications, rehearsal,
+    split_all_applications, tenant_cases, EvaluateOptions, FieldTable, RehearsalError,
+    RehearsalReport, Settings, TooManyCases,
 };
 use std::fmt;
 use std::fs;
@@ -255,6 +256,13 @@ pub fn analyse(
         built.named_locations_read == ReadStatus::Complete,
         limits.max_cases,
     )
+    .and_then(|cases| {
+        split_all_applications(
+            cases,
+            &excluded_applications(&built.snapshot.policies),
+            limits.max_cases,
+        )
+    })
     .map_err(CliError::TooManyCases)?;
     Ok(Analysis {
         coverage: coverage(

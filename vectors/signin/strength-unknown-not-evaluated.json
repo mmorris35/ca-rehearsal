@@ -74,9 +74,17 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000029",
-        "condition": "grantControls.authenticationStrength"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "grantControls.authenticationStrength",
+            "policyId": "00000000-0000-0000-0000-000000000029",
+            "would": {
+              "kind": "notKnown"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     },
     "policies": {
