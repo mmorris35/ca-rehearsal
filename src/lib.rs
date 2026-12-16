@@ -26,6 +26,7 @@ pub mod coverage;
 pub mod device_filter;
 pub mod gate;
 pub mod mfa;
+pub mod overview;
 pub mod policy;
 pub mod rehearsal;
 pub mod report;

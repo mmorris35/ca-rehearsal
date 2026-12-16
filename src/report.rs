@@ -12,6 +12,7 @@ use crate::coverage::{
     Activation, Bins, Cell, CellState, CoverageReport, Missing, PairOutcome, PolicyEntry,
     ScopePath, Trace, TraceEntry, TraceResult, UserEntry,
 };
+use crate::overview::{self, Board, Overview, Swatch};
 use crate::rehearsal::{CauseMatch, Explanation, Group, RehearsalReport};
 use crate::signin::{Alternative, CanBeMet};
 use crate::SCHEMA_VERSION;
@@ -390,7 +391,49 @@ tr.pick{cursor:pointer}tr.pick:hover{background:#eef4ff}\
 th.sort{cursor:pointer;text-decoration:underline dotted}th[aria-sort]{background:#dde8f8}\
 tr.detail td{background:#fafafa;white-space:pre-wrap}\
 tr.detail dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:0.1em 1em}\
-tr.detail dt{font-weight:bold}tr.detail dd{margin:0}.hide{display:none}";
+tr.detail dt{font-weight:bold}tr.detail dd{margin:0}.hide{display:none}\
+body{background:#ffffff}\
+.ov{border:1px solid #c8c8c8;border-radius:6px;padding:0.8em 1em;margin:0.8em 0}\
+.ov h2{margin-top:0}.ov p.lead{margin:0.2em 0 0.6em;color:#444}\
+.big{font-size:2em;font-weight:bold;padding:0.3em 0.6em;border-radius:6px;display:inline-block}\
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(22em,1fr));gap:0.8em}\
+.card{border:1px solid #c8c8c8;border-radius:6px;padding:0.6em 0.8em}\
+.card h3{margin:0 0 0.2em;font-size:1.1em;word-break:break-all}.card .sum{color:#444;margin:0 0 0.4em}\
+.card ul{margin:0;padding-left:1.1em}.card li{margin-bottom:0.5em}\
+.card .fix{display:block;background:#f4f8ff;border-left:3px solid #1f5fa8;padding:0.2em 0.5em;margin-top:0.2em}\
+.word{font-size:0.85em;border:1px solid #888;border-radius:3px;padding:0 0.3em;margin-left:0.3em}\
+.heat td.oc{text-align:center;font-weight:bold;cursor:pointer;min-width:4.5em}\
+.heat td.oc:focus{outline:3px solid #1b1b1b;outline-offset:-3px}\
+.heat th.rot{font-weight:normal;font-size:0.9em;max-width:8em}\
+.legend{list-style:none;padding:0;margin:0.4em 0;display:flex;flex-wrap:wrap;gap:0.4em 1em}\
+.legend span.sw{display:inline-block;min-width:1.6em;text-align:center;padding:0 0.3em;border-radius:3px;font-weight:bold;margin-right:0.3em}\
+.board{margin-top:0.6em}.board svg{max-width:100%;height:auto;font-family:sans-serif;font-size:13px}\
+.board .rail{stroke:#898781;stroke-width:3}.board .ball{fill:#1b1b1b}\
+.board .peg{stroke-width:2}.board .peg-applies{fill:#1f5fa8;stroke:#1f5fa8}\
+.board .peg-passes{fill:#ffffff;stroke:#5b5b5b}.board .peg-undecided{fill:#5b5b5b;stroke:#5b5b5b;stroke-dasharray:3 2}\
+.board .pegsym{font-weight:bold;fill:#ffffff}.board .pegsym-passes{fill:#1b1b1b}\
+.board .pname{font-weight:bold;fill:#1b1b1b}.board .preason{fill:#444;font-size:12px}\
+.board .ehead{font-size:12px;fill:#444}.board .etext{font-weight:bold;fill:#ffffff}\
+.board .differs{font-weight:bold;fill:#9b1c1c}.pick-row label{margin-right:1em}\
+#p-caption{font-weight:bold;margin:0.4em 0 0}";
+
+/// The one inline style: the fixed rules, then one class per outcome and verdict swatch
+/// (`.oc-<key>`: the fill and the text colour on it), written from the library's palette.
+pub fn style_text() -> String {
+    let mut s = String::from(STYLE);
+    for sw in overview::SWATCHES
+        .iter()
+        .chain(overview::VERDICT_SWATCHES.iter())
+    {
+        s.push_str(&format!(
+            ".oc-{k}{{background:{f};color:{t}}}.board .oc-{k}{{fill:{f}}}",
+            k = sw.key,
+            f = sw.fill,
+            t = sw.text
+        ));
+    }
+    s
+}
 
 /// The client-side layer: it reads the embedded data and only filters, sorts and expands what the
 /// library computed. Every value reaches the page through textContent. No eval, no HTML strings.
@@ -589,6 +632,51 @@ const SCRIPT: &str = r##"(function () {
   [fOutcome, fPolicy, fState].forEach(function (f) { f.addEventListener("change", render); });
   fUser.addEventListener("input", render);
   render();
+  // ---- The overview: the boards are all pre-rendered by the library; this only picks which
+  // one is visible for the selected account and case, and refills the case list for an account.
+  var ov = cov.overview;
+  var pUser = byId("p-user"), pCase = byId("p-case");
+  if (ov && pUser && pCase) {
+    var boards = Array.prototype.slice.call(document.querySelectorAll("#boards .board"));
+    var optionText = function (select) {
+      var o = select.options[select.selectedIndex];
+      return o ? o.textContent : "";
+    };
+    var fillCases = function (keep) {
+      pCase.textContent = "";
+      cov.outcomes.forEach(function (r) {
+        if (r.userId !== pUser.value) { return; }
+        var o = el("option", r.caseId + " (" + r.row + ")");
+        o.value = r.caseId + "|" + r.row;
+        pCase.appendChild(o);
+      });
+      if (keep) { pCase.value = keep; }
+      if (pCase.selectedIndex < 0 && pCase.options.length) { pCase.selectedIndex = 0; }
+    };
+    var showBoard = function () {
+      var picked = null;
+      cov.outcomes.forEach(function (r) {
+        if (r.userId === pUser.value && r.caseId + "|" + r.row === pCase.value) { picked = r; }
+      });
+      var id = picked && picked.board !== "" ? "board-" + picked.board : null;
+      boards.forEach(function (b) { b.hidden = b.id !== id; });
+      byId("p-missing").classList.toggle("hide", !(picked && !id));
+      byId("p-caption").textContent = optionText(pUser) + " · " + optionText(pCase);
+    };
+    pUser.addEventListener("change", function () { fillCases(null); showBoard(); });
+    pCase.addEventListener("change", showBoard);
+    var pickCell = function (td) {
+      pUser.value = td.getAttribute("data-user");
+      fillCases(td.getAttribute("data-case") + "|at rest");
+      showBoard();
+      byId("ov-pachinko").scrollIntoView();
+    };
+    Array.prototype.slice.call(document.querySelectorAll("#heatmap td.oc")).forEach(function (td) {
+      td.addEventListener("click", function () { pickCell(td); });
+      td.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickCell(td); } });
+    });
+    showBoard();
+  }
 })();"##;
 
 fn table_row(cells: &[String], header: bool) -> String {
@@ -714,6 +802,15 @@ fn can_be_met_text(c: &Option<CanBeMet>) -> String {
 /// What the page shows for the coverage view, every cell already rendered to text by this
 /// library. The script filters, sorts and expands these rows; it never derives a value.
 pub fn coverage_view(report: &CoverageReport) -> serde_json::Value {
+    coverage_view_with_boards(report, &BTreeMap::new())
+}
+
+/// [`coverage_view`] with each outcome row's Pachinko board index (`board`, empty when the
+/// board is not embedded), from the overview's `trace|caseId` index.
+pub fn coverage_view_with_boards(
+    report: &CoverageReport,
+    boards: &BTreeMap<String, usize>,
+) -> serde_json::Value {
     let users: BTreeMap<&str, &UserEntry> =
         report.users.iter().map(|u| (u.id.as_str(), u)).collect();
     let policies: BTreeMap<&str, &PolicyEntry> =
@@ -768,6 +865,10 @@ pub fn coverage_view(report: &CoverageReport) -> serde_json::Value {
                 "listedException": if r.listed_exception { "yes" } else { "" },
                 "trace": r.trace,
                 "traceShort": r.trace.chars().take(12).collect::<String>(),
+                "board": boards
+                    .get(&format!("{}|{}", r.trace, r.case_id))
+                    .map(|i| i.to_string())
+                    .unwrap_or_default(),
                 "applies": applies,
             }))
         })
@@ -859,9 +960,12 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     let h = &report.header;
     let mut s = String::new();
     s.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
-    s.push_str(&csp_meta(SCRIPT, STYLE));
+    let style = style_text();
+    s.push_str(&csp_meta(SCRIPT, &style));
     s.push_str("<title>Pachinko \u{2014} CA Rehearsal</title>\n");
-    s.push_str(&format!("<style>{STYLE}</style>\n</head>\n<body>\n"));
+    s.push_str(&format!("<style>{style}</style>\n</head>\n<body>\n"));
+    let ov = overview::overview(report, rehearsal);
+    s.push_str(&overview_html(&ov, report));
     if let Some(r) = rehearsal {
         s.push_str(&rehearsal_html_section(r));
     }
@@ -1058,7 +1162,9 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
         s.push_str(&script_json(&data));
         s.push_str("</script>\n");
     }
-    let view = coverage_view(report).to_string();
+    let mut view = coverage_view_with_boards(report, &ov.pachinko.index);
+    view["overview"] = serde_json::to_value(&ov).unwrap_or_default();
+    let view = view.to_string();
     s.push_str("<script type=\"application/json\" id=\"coverage-data\">");
     s.push_str(&script_json(&view));
     s.push_str("</script>\n<script>");
@@ -1295,6 +1401,329 @@ pub fn rehearsal_html_section(report: &RehearsalReport) -> String {
         s.push_str(&table_row(&group_fields(g), false));
     }
     s.push_str("</tbody>\n</table>\n");
+    s
+}
+
+// ---------------------------------------------------------------------------------------------
+// The overview layer (src/overview.rs computes it; this only writes it out).
+
+fn swatch_span(sw: &Swatch) -> String {
+    format!(
+        "<span class=\"sw oc-{}\">{}</span>{}",
+        sw.key,
+        html_escape(sw.symbol),
+        html_escape(sw.label)
+    )
+}
+
+fn legend_html(swatches: &[Swatch]) -> String {
+    let mut s = String::from("<ul class=\"legend\" aria-label=\"legend\">");
+    for sw in swatches {
+        s.push_str(&format!("<li>{}</li>", swatch_span(sw)));
+    }
+    s.push_str("</ul>\n");
+    s
+}
+
+/// Text cut to `n` characters with an ellipsis (the full text goes in the element's title).
+fn cut(text: &str, n: usize) -> String {
+    if text.chars().count() <= n {
+        text.to_string()
+    } else {
+        let mut t: String = text.chars().take(n.saturating_sub(1)).collect();
+        t.push('\u{2026}');
+        t
+    }
+}
+
+const BOARD_W: usize = 760;
+const PEG_STEP: usize = 46;
+const PEG_TOP: usize = 64;
+
+/// One Pachinko board as static SVG: the sign-in drops down the rail through one peg per policy
+/// and lands in two endings. Every tenant string is escaped; nothing loads.
+pub fn board_svg(b: &Board) -> String {
+    let n = b.pegs.len();
+    let endings_y = PEG_TOP + n * PEG_STEP + 6;
+    let h = endings_y + 100;
+    let mut s = format!(
+        "<svg viewBox=\"0 0 {BOARD_W} {h}\" width=\"{BOARD_W}\" \
+         height=\"{h}\" role=\"img\" aria-label=\"{}\">\n",
+        html_escape(&format!(
+            "Pachinko board: the sign-in through {} policies; as enforced today {}; with \
+             report-only policies turned on {}",
+            n, b.enforced.text, b.with_report_only.text
+        ))
+    );
+    s.push_str(&format!(
+        "<line class=\"rail\" x1=\"70\" y1=\"18\" x2=\"70\" y2=\"{}\"/>\n\
+         <circle class=\"ball\" cx=\"70\" cy=\"18\" r=\"9\"/>\n\
+         <text x=\"90\" y=\"23\" class=\"pname\">the sign-in</text>\n",
+        endings_y
+    ));
+    for (i, p) in b.pegs.iter().enumerate() {
+        let y = PEG_TOP + i * PEG_STEP;
+        let sym = match p.verdict_key {
+            "applies" => "\u{2714}",
+            "undecided" => "?",
+            _ => "\u{00b7}",
+        };
+        let full = format!("{} [{}]: {}; {}", p.policy, p.mode, p.verdict, p.reason);
+        s.push_str(&format!(
+            "<g><title>{}</title>\
+             <circle class=\"peg peg-{k}\" cx=\"70\" cy=\"{y}\" r=\"12\"/>\
+             <text class=\"pegsym pegsym-{k}\" x=\"70\" y=\"{}\" text-anchor=\"middle\">{sym}</text>\
+             <text class=\"pname\" x=\"100\" y=\"{}\">{} [{}]</text>\
+             <text class=\"preason\" x=\"100\" y=\"{}\">{}</text></g>\n",
+            html_escape(&full),
+            y + 5,
+            y - 3,
+            html_escape(&cut(&p.policy, 70)),
+            html_escape(p.mode),
+            y + 15,
+            html_escape(&cut(&format!("{}: {}", p.verdict, p.reason), 105)),
+            k = p.verdict_key,
+        ));
+    }
+    if n == 0 {
+        s.push_str(&format!(
+            "<text class=\"preason\" x=\"100\" y=\"{}\">no enabled or report-only policy</text>\n",
+            PEG_TOP
+        ));
+    }
+    let boxes = [
+        (40, "As enforced today", &b.enforced),
+        (
+            390,
+            "With report-only policies turned on",
+            &b.with_report_only,
+        ),
+    ];
+    for (x, head, e) in boxes {
+        s.push_str(&format!(
+            "<g><title>{}</title><text class=\"ehead\" x=\"{x}\" y=\"{}\">{}</text>\
+             <rect class=\"oc-{}\" x=\"{x}\" y=\"{}\" width=\"330\" height=\"44\" rx=\"6\"/>\
+             <text class=\"etext\" x=\"{}\" y=\"{}\">{} {}</text></g>\n",
+            html_escape(&e.text),
+            endings_y + 14,
+            html_escape(head),
+            e.key,
+            endings_y + 22,
+            x + 12,
+            endings_y + 49,
+            html_escape(e.symbol),
+            html_escape(&cut(&e.text, 40)),
+        ));
+    }
+    if b.differs {
+        s.push_str(&format!(
+            "<text class=\"differs\" x=\"40\" y=\"{}\">Turning the report-only policies on \
+             changes the outcome.</text>\n",
+            endings_y + 88
+        ));
+    } else {
+        s.push_str(&format!(
+            "<text class=\"preason\" x=\"40\" y=\"{}\">The report-only policies would not change \
+             the outcome.</text>\n",
+            endings_y + 88
+        ));
+    }
+    if b.disabled > 0 {
+        s.push_str(&format!(
+            "<text class=\"preason\" x=\"400\" y=\"{}\">{} disabled, not shown</text>\n",
+            endings_y + 88,
+            html_escape(&format!(
+                "{} {}",
+                b.disabled,
+                if b.disabled == 1 {
+                    "policy"
+                } else {
+                    "policies"
+                }
+            ))
+        ));
+    }
+    s.push_str("</svg>\n");
+    s
+}
+
+/// The overview: the headline card, the user cards, the heatmap and the Pachinko boards, every
+/// value as the library wrote it. The boards are all pre-rendered; the first (worst) is shown
+/// and the script only swaps which one is visible.
+pub fn overview_html(ov: &Overview, report: &CoverageReport) -> String {
+    let mut s = String::from("<h1>Overview</h1>\n");
+    // (1) The headline card.
+    let h = &ov.headline;
+    s.push_str(&format!(
+        "<section class=\"ov\" id=\"ov-headline\"><h2>Ready to enforce?</h2>\
+         <p><span class=\"big oc-{}\">{} {}</span></p>\n",
+        h.verdict_key,
+        html_escape(h.symbol),
+        html_escape(&h.big)
+    ));
+    for line in &h.sentences {
+        s.push_str(&format!("<p>{}</p>\n", html_escape(line)));
+    }
+    s.push_str("</section>\n");
+    // (2) Who would be blocked, and how to fix it.
+    s.push_str(
+        "<section class=\"ov\" id=\"ov-users\"><h2>Who would be blocked, and how to fix it</h2>\n",
+    );
+    if ov.users.is_empty() {
+        s.push_str(
+            "<p class=\"lead\">Nobody: no sign-in in the window would have been blocked or \
+             challenged by a report-only policy.</p>\n",
+        );
+    } else {
+        s.push_str(&format!(
+            "<p class=\"lead\">{} would be blocked or challenged when the report-only policies \
+             are enforced; the most affected first. Each line is one app on one kind of device, \
+             with the cause and the fix from the causes table.</p>\n<div class=\"cards\">\n",
+            html_escape(&match ov.users.len() {
+                1 => "1 account".to_string(),
+                n => format!("{n} accounts"),
+            })
+        ));
+        for c in &ov.users {
+            s.push_str(&format!(
+                "<article class=\"card\"><h3>{}</h3><p class=\"sum\">{}</p><ul>\n",
+                html_escape(&c.user_name),
+                html_escape(&c.summary)
+            ));
+            for it in &c.items {
+                s.push_str(&format!(
+                    "<li><strong>{}</strong> on {}<span class=\"word\">{}</span><br>\
+                     policy {}: {} would block, {} would challenge, {} sign-ins<br>\
+                     {}<span class=\"fix\">Fix: {}</span></li>\n",
+                    html_escape(&it.app),
+                    html_escape(&it.device),
+                    html_escape(&it.word),
+                    html_escape(&it.policy),
+                    it.would_block,
+                    it.would_challenge,
+                    it.sign_ins,
+                    html_escape(&it.cause),
+                    html_escape(&it.fix)
+                ));
+            }
+            s.push_str("</ul></article>\n");
+        }
+        s.push_str("</div>\n");
+    }
+    s.push_str("</section>\n");
+    // (3) The heatmap.
+    let hm = &ov.heatmap;
+    s.push_str(
+        "<section class=\"ov\" id=\"ov-heatmap\"><h2>Coverage by account and kind of sign-in</h2>\
+         <p class=\"lead\">Enabled accounts (rows) against kinds of sign-in (columns): each cell is \
+         the weakest at-rest outcome over that column's cases. The weakest rows come first. \
+         Click or press Enter on a cell to open its Pachinko board below.</p>\n",
+    );
+    s.push_str(&legend_html(&hm.legend));
+    s.push_str("<table class=\"heat\" id=\"heatmap\"><thead><tr><th>account</th>");
+    for g in &hm.groups {
+        s.push_str(&format!(
+            "<th class=\"rot\" title=\"{}\">{}</th>",
+            html_escape(&g.case_ids.join("\n")),
+            html_escape(&g.label)
+        ));
+    }
+    s.push_str("</tr></thead><tbody>\n");
+    for r in &hm.rows {
+        s.push_str(&format!(
+            "<tr><th title=\"{}\">{}</th>",
+            html_escape(&r.name),
+            html_escape(&r.user)
+        ));
+        for c in &r.cells {
+            s.push_str(&format!(
+                "<td class=\"oc oc-{}\" tabindex=\"0\" data-user=\"{}\" data-case=\"{}\" \
+                 title=\"{}\"><span aria-hidden=\"true\">{}</span> {}</td>",
+                c.key,
+                html_escape(&r.user_id),
+                html_escape(&c.case_id),
+                html_escape(&format!("{}\n{}", c.label, c.detail)),
+                html_escape(c.symbol),
+                html_escape(c.short)
+            ));
+        }
+        s.push_str("</tr>\n");
+    }
+    s.push_str("</tbody></table>\n</section>\n");
+    // (4) The Pachinko boards.
+    let p = &ov.pachinko;
+    s.push_str(
+        "<section class=\"ov\" id=\"ov-pachinko\"><h2>Pachinko: one sign-in through every policy</h2>\
+         <p class=\"lead\">Pick an account and a case. The sign-in drops down the rail; each peg is \
+         one policy, on or report-only, with whether it applies and why. It lands in two endings: \
+         the outcome as enforced today, and the outcome if the report-only policies were turned \
+         on.</p>\n",
+    );
+    s.push_str(&format!(
+        "<p id=\"p-count\">{}</p>\n",
+        html_escape(&format!(
+            "{} of {} boards embedded (the weakest first; the page embeds at most {}).",
+            p.boards_embedded, p.boards_total, p.cap
+        ))
+    ));
+    // The initial selection: the first outcome row that lands on the worst board.
+    let first = report.outcomes.iter().find(|r| {
+        p.index
+            .get(&format!("{}|{}", r.trace, r.case_id))
+            .is_some_and(|i| *i == 0)
+    });
+    let (init_user, init_case) = first
+        .map(|r| {
+            (
+                r.user_id.as_str(),
+                format!(
+                    "{}|{}",
+                    r.case_id,
+                    if r.activated { "activated" } else { "at rest" }
+                ),
+            )
+        })
+        .unwrap_or_default();
+    s.push_str("<div class=\"pick-row\"><label>account <select id=\"p-user\">");
+    for u in report.users.iter().filter(|u| u.account_enabled) {
+        s.push_str(&format!(
+            "<option value=\"{}\"{}>{}</option>",
+            html_escape(&u.id),
+            if u.id == init_user { " selected" } else { "" },
+            html_escape(&u.display_name)
+        ));
+    }
+    s.push_str("</select></label><label>case <select id=\"p-case\">");
+    for r in report.outcomes.iter().filter(|r| r.user_id == init_user) {
+        let row = if r.activated { "activated" } else { "at rest" };
+        let value = format!("{}|{row}", r.case_id);
+        s.push_str(&format!(
+            "<option value=\"{}\"{}>{}</option>",
+            html_escape(&value),
+            if value == init_case { " selected" } else { "" },
+            html_escape(&format!("{} ({row})", r.case_id))
+        ));
+    }
+    s.push_str("</select></label></div>\n");
+    s.push_str(&format!(
+        "<p id=\"p-caption\"></p>\n<p id=\"p-missing\" class=\"hide\">{}</p>\n",
+        html_escape(&format!(
+            "This board is not embedded: the page holds the {} weakest of {} boards. The trace \
+             is in the Users x cases table below.",
+            p.boards_embedded, p.boards_total
+        ))
+    ));
+    s.push_str(&legend_html(&hm.legend));
+    s.push_str("<div id=\"boards\">\n");
+    for b in &p.boards {
+        s.push_str(&format!(
+            "<div class=\"board\" id=\"board-{}\"{}>{}</div>\n",
+            b.index,
+            if b.index == 0 { "" } else { " hidden" },
+            board_svg(b)
+        ));
+    }
+    s.push_str("</div>\n</section>\n");
     s
 }
 
