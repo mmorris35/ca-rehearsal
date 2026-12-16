@@ -85,7 +85,15 @@
     "policies": {
       "00000000-0000-0000-0000-000000000019": {
         "notEvaluated": {
-          "condition": "conditions.users.excludeGuestsOrExternalUsers"
+          "condition": "conditions.users.excludeGuestsOrExternalUsers",
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
         }
       }
     }

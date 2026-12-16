@@ -148,7 +148,7 @@ fn replay_writes_the_rehearsal_files_that_match_the_goldens() {
     );
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
-    assert_eq!(json["schemaVersion"], 2);
+    assert_eq!(json["schemaVersion"], 3);
     let html = fs::read_to_string(out.join("report.html")).unwrap();
     assert!(html.contains("<h1>Conditional Access rehearsal</h1>"));
     assert!(html.contains("<h1>Conditional Access coverage</h1>"));

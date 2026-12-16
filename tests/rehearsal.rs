@@ -588,3 +588,39 @@ fn the_json_carries_the_schema_version_and_every_group() {
     assert_eq!(v["policies"].as_array().unwrap().len(), 2);
     assert_eq!(v["policies"][1]["groups"], 0);
 }
+
+// Real-tenant run 12-16, bug 2: zero counted sign-ins is "can't tell" with its reason, never "yes"
+// (0 problems out of 0). Mutant "the zero check removed": killed here.
+#[test]
+fn zero_counted_sign_ins_is_cant_tell_never_yes() {
+    let r = run(
+        &seven_days("Browser", P_LEGACY, "reportOnlySuccess"),
+        ReadStatus::Complete,
+        &default_causes(),
+        7,
+    );
+    assert_eq!(r.counted_sign_ins, 0);
+    assert_eq!(r.readiness.days_of_data, 7);
+    assert_eq!(r.readiness.verdict, Verdict::CantTell);
+    let reason = ca_rehearsal::rehearsal::Wording::from_data().no_counted_sign_ins;
+    assert_eq!(r.readiness.reason.as_deref(), Some(reason.as_str()));
+    assert!(r
+        .readiness
+        .headline()
+        .starts_with(&format!("ready to enforce: can't tell ({reason})")));
+    // The headline card reads the same verdict object and says why.
+    let card = ca_rehearsal::overview::headline(Some(&r));
+    assert_eq!(card.big, "Ready to enforce: can't tell");
+    assert_eq!(card.sentences[0], format!("Can't tell: {reason}."));
+    // Positive control: one counted, intended sign-in a day gives yes, with no reason.
+    let yes = run(
+        &seven_days("IMAP", P_LEGACY, "reportOnlyFailure"),
+        ReadStatus::Complete,
+        &default_causes(),
+        7,
+    );
+    assert_eq!(
+        (yes.readiness.verdict, yes.readiness.reason),
+        (Verdict::Yes, None)
+    );
+}

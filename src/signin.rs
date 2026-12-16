@@ -194,9 +194,18 @@ pub struct GrantDemand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PolicyResult {
-    Applies { via: Via, grant: GrantDemand },
+    Applies {
+        via: Via,
+        grant: GrantDemand,
+    },
     DoesNotApply(NotApplying),
-    NotEvaluated { condition: String },
+    /// A condition the case can't decide. `grant` is what the policy demands if it applies (when
+    /// the policy was read), so a combined outcome can say what it would add.
+    NotEvaluated {
+        condition: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant: Option<GrantDemand>,
+    },
 }
 
 /// A policy id with its result.
@@ -220,6 +229,36 @@ pub enum Outcome {
         policy_id: String,
         condition: String,
     },
+    /// Decided by the policies that could be evaluated, but at least one other policy may also
+    /// apply and the case can't tell whether it does. Never counted as its decided outcome alone.
+    Partly {
+        decided: Box<Outcome>,
+        #[serde(rename = "alsoIf")]
+        also_if: Vec<AlsoIf>,
+    },
+}
+
+/// A policy that may also apply: the case can't decide `condition`, and if it applies it `would`
+/// do this. Nothing about it is guessed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlsoIf {
+    pub policy_id: String,
+    pub condition: String,
+    pub would: Would,
+}
+
+/// What an undecided policy would add if it applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Would {
+    Block,
+    /// The weakest requirement the policy accepts.
+    Require {
+        requirement: Box<Outcome>,
+    },
+    /// Its grant was not read, or the model doesn't know a control in it.
+    NotKnown,
 }
 
 /// Question 2's answer.
@@ -344,7 +383,7 @@ impl PolicyResult {
     /// The member path of a NotEvaluated result, the key a report groups by.
     pub fn condition_path(&self) -> Option<&str> {
         match self {
-            PolicyResult::NotEvaluated { condition } => Some(condition.as_str()),
+            PolicyResult::NotEvaluated { condition, .. } => Some(condition.as_str()),
             _ => None,
         }
     }
@@ -379,6 +418,7 @@ pub fn evaluate(
                 p,
                 PolicyResult::NotEvaluated {
                     condition: "state".into(),
+                    grant: Some(demand(p.grant_controls.as_ref(), catalog)),
                 },
             )),
         }
@@ -424,7 +464,10 @@ pub fn applicability(
     options: &EvaluateOptions,
 ) -> PolicyResult {
     if let Some(condition) = gate::unevaluated_member(policy) {
-        return PolicyResult::NotEvaluated { condition };
+        return PolicyResult::NotEvaluated {
+            condition,
+            grant: Some(demand(policy.grant_controls.as_ref(), catalog)),
+        };
     }
     let (user_step, via) = users(policy, account);
     let steps = [
@@ -450,7 +493,12 @@ pub fn applicability(
     let mut fail = None;
     for s in steps {
         match s {
-            Step::Unknown(condition) => return PolicyResult::NotEvaluated { condition },
+            Step::Unknown(condition) => {
+                return PolicyResult::NotEvaluated {
+                    condition,
+                    grant: Some(demand(policy.grant_controls.as_ref(), catalog)),
+                }
+            }
             Step::Fail(r) => {
                 if fail.is_none() {
                     fail = Some(r);
@@ -470,6 +518,7 @@ pub fn applicability(
         // users() returns Pass only with a via.
         None => PolicyResult::NotEvaluated {
             condition: "conditions.users".into(),
+            grant: Some(demand(policy.grant_controls.as_ref(), catalog)),
         },
     }
 }
@@ -1124,6 +1173,16 @@ struct Grant<'a> {
     demand: GrantDemand,
 }
 
+impl<'a> Grant<'a> {
+    fn copy(&self) -> Grant<'a> {
+        Grant {
+            id: self.id,
+            alternatives: self.alternatives.clone(),
+            demand: self.demand.clone(),
+        }
+    }
+}
+
 /// The combined outcome, whether the case can meet it, and (when it can't) the alternative.
 pub type Combined = (Outcome, Option<CanBeMet>, Option<Alternative>);
 
@@ -1138,32 +1197,57 @@ fn combine(enforced: &[(&Policy, PolicyResult)], case: &SignInCase) -> Combined 
 /// report-only policies would do passes their results alongside the enforced ones. Results are
 /// combined in the given order; pass them sorted by id for the canonical answer.
 pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> Combined {
+    // Every result is read; none ends the combination early (a block anywhere blocks, coverage.rs).
+    // An undecided policy can't undo a decided block; otherwise it is named in the outcome as
+    // something that may also apply: never guessed, and left out only when adding its known
+    // grant would change nothing.
     let mut grants: Vec<Grant> = Vec::new();
     let mut blocked = false;
+    // What may also apply, with the grant it would add when that grant is known.
+    let mut undecided: Vec<(AlsoIf, Option<Grant>)> = Vec::new();
     for (id, result) in results {
         match result {
-            PolicyResult::NotEvaluated { condition } => {
-                return (
-                    Outcome::NotEvaluated {
+            PolicyResult::NotEvaluated { condition, grant } => {
+                let (would, adds) = match grant.as_ref().map(|g| (g, grant_eval(g))) {
+                    Some((_, GrantEval::Block)) => (Would::Block, None),
+                    Some((g, GrantEval::Alternatives(alternatives))) => {
+                        match alternatives.iter().copied().min_by_key(|a| a.count_ones()) {
+                            // It demands no control: it can't change anything.
+                            None | Some(0) => continue,
+                            Some(weakest) => (
+                                Would::Require {
+                                    requirement: Box::new(outcome_of(weakest)),
+                                },
+                                Some(Grant {
+                                    id,
+                                    alternatives,
+                                    demand: g.clone(),
+                                }),
+                            ),
+                        }
+                    }
+                    Some((_, GrantEval::Unknown(_))) | None => (Would::NotKnown, None),
+                };
+                undecided.push((
+                    AlsoIf {
                         policy_id: id.to_string(),
                         condition: condition.clone(),
+                        would,
                     },
-                    None,
-                    None,
-                )
+                    adds,
+                ));
             }
             PolicyResult::DoesNotApply(_) => {}
             PolicyResult::Applies { grant, .. } => match grant_eval(grant) {
-                GrantEval::Unknown(condition) => {
-                    return (
-                        Outcome::NotEvaluated {
-                            policy_id: id.to_string(),
-                            condition,
-                        },
-                        None,
-                        None,
-                    )
-                }
+                // It applies, but what it demands can't be read.
+                GrantEval::Unknown(condition) => undecided.push((
+                    AlsoIf {
+                        policy_id: id.to_string(),
+                        condition,
+                        would: Would::NotKnown,
+                    },
+                    None,
+                )),
                 GrantEval::Block => blocked = true,
                 GrantEval::Alternatives(alternatives) => grants.push(Grant {
                     id,
@@ -1176,16 +1260,63 @@ pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> 
     if blocked {
         return (Outcome::Blocked, None, None);
     }
+    if undecided.is_empty() {
+        return decided(&grants, case);
+    }
+    if grants.is_empty() {
+        // Nothing decided applies: the first undecided policy (results come sorted by id) names it.
+        let first = undecided.swap_remove(0).0;
+        return (
+            Outcome::NotEvaluated {
+                policy_id: first.policy_id,
+                condition: first.condition,
+            },
+            None,
+            None,
+        );
+    }
+    let combined = decided(&grants, case);
+    if matches!(combined.0, Outcome::NotEvaluated { .. } | Outcome::Blocked) {
+        return (combined.0, None, None);
+    }
+    let also_if: Vec<AlsoIf> = undecided
+        .into_iter()
+        .filter(|(_, adds)| match adds {
+            Some(g) => {
+                let mut with: Vec<Grant> = grants.iter().map(Grant::copy).collect();
+                with.push(g.copy());
+                decided(&with, case) != combined
+            }
+            None => true,
+        })
+        .map(|(a, _)| a)
+        .collect();
+    if also_if.is_empty() {
+        return combined;
+    }
+    let (outcome, can_be_met, alternative) = combined;
+    (
+        Outcome::Partly {
+            decided: Box::new(outcome),
+            also_if,
+        },
+        can_be_met,
+        alternative,
+    )
+}
+
+/// The combined outcome of the decided, non-blocking grants.
+fn decided(grants: &[Grant], case: &SignInCase) -> Combined {
     let mut fallback = None;
     for set in CANDIDATES {
-        if !covers(set, &grants) {
+        if !covers(set, grants) {
             continue;
         }
         if fallback.is_none() {
             fallback = Some(set);
         }
         match satisfiable(set, case) {
-            Some(true) => return chosen(set, &grants, case),
+            Some(true) => return chosen(set, grants, case),
             Some(false) => {}
             None => {
                 let id = grants
@@ -1205,7 +1336,7 @@ pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> 
         }
     }
     // No set the case can meet: report the weakest requirement.
-    chosen(fallback.unwrap_or(MFA | COMPLIANT | JOINED), &grants, case)
+    chosen(fallback.unwrap_or(MFA | COMPLIANT | JOINED), grants, case)
 }
 
 /// Whether a requirement set satisfies every applying policy (each through one alternative).
@@ -1484,6 +1615,27 @@ impl fmt::Display for Outcome {
                 policy_id,
                 condition,
             } => write!(f, "not evaluated: policy {policy_id}, {condition}"),
+            Outcome::Partly { decided, also_if } => {
+                write!(f, "{decided}")?;
+                for a in also_if {
+                    write!(
+                        f,
+                        "; also {} if policy {} applies (can't tell: {})",
+                        a.would, a.policy_id, a.condition
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl fmt::Display for Would {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Would::Block => write!(f, "blocked"),
+            Would::Require { requirement } => write!(f, "{requirement}"),
+            Would::NotKnown => write!(f, "a requirement the tool can't read"),
         }
     }
 }
@@ -1530,7 +1682,7 @@ impl fmt::Display for PolicyResult {
                 Ok(())
             }
             PolicyResult::DoesNotApply(r) => write!(f, "does not apply: {r}"),
-            PolicyResult::NotEvaluated { condition } => write!(f, "not evaluated: {condition}"),
+            PolicyResult::NotEvaluated { condition, .. } => write!(f, "not evaluated: {condition}"),
         }
     }
 }
@@ -1765,12 +1917,7 @@ mod tests {
                 &EvaluateOptions::new(),
             )
         };
-        assert_eq!(
-            r(&c),
-            PolicyResult::NotEvaluated {
-                condition: "conditions.signInRiskLevels".into()
-            }
-        );
+        assert_eq!(r(&c).condition_path(), Some("conditions.signInRiskLevels"));
         c.sign_in_risk = Some("high".into());
         assert!(matches!(r(&c), PolicyResult::Applies { .. }));
         c.sign_in_risk = Some("low".into());
@@ -1802,12 +1949,7 @@ mod tests {
             &StrengthCatalog::new(),
             &EvaluateOptions::new(),
         );
-        assert_eq!(
-            r,
-            PolicyResult::NotEvaluated {
-                condition: "conditions.signInRiskLevels".into()
-            }
-        );
+        assert_eq!(r.condition_path(), Some("conditions.signInRiskLevels"));
     }
 
     #[test]
@@ -1861,10 +2003,8 @@ mod tests {
         guest.guest = true;
         let sel = json!({"includeUsers": ["All"], "excludeGuestsOrExternalUsers": {"guestOrExternalUserTypes": "internalGuest,b2bCollaborationGuest"}});
         assert_eq!(
-            r(sel.clone(), &guest),
-            PolicyResult::NotEvaluated {
-                condition: "conditions.users.excludeGuestsOrExternalUsers".into()
-            }
+            r(sel.clone(), &guest).condition_path(),
+            Some("conditions.users.excludeGuestsOrExternalUsers")
         );
         guest.guest_type = Some("b2bCollaborationGuest".into());
         assert_eq!(
@@ -1942,10 +2082,8 @@ mod tests {
             PolicyResult::DoesNotApply(_)
         ));
         assert_eq!(
-            r(json!({"includeApplications": ["Office365"]}), APP),
-            PolicyResult::NotEvaluated {
-                condition: "conditions.applications.includeApplications".into()
-            }
+            r(json!({"includeApplications": ["Office365"]}), APP).condition_path(),
+            Some("conditions.applications.includeApplications")
         );
         assert!(matches!(
             r(
@@ -2440,5 +2578,132 @@ mod tests {
         assert_eq!(outcome(&p, &c), Outcome::NothingRequired);
         c.location = Some("00000000-0000-0000-0000-000000000071".into());
         assert_eq!(outcome(&p, &c), Outcome::MfaOnly);
+    }
+
+    // Real-tenant run 12-16, bug 1: one undecided policy no longer wipes what the others decided.
+    fn demand_of(controls: Vec<Control>) -> GrantDemand {
+        GrantDemand {
+            operator: Some("OR".into()),
+            controls,
+        }
+    }
+
+    fn applies(controls: Vec<Control>) -> PolicyResult {
+        PolicyResult::Applies {
+            via: Via::AllUsers,
+            grant: demand_of(controls),
+        }
+    }
+
+    fn undecided(condition: &str, grant: Option<Vec<Control>>) -> PolicyResult {
+        PolicyResult::NotEvaluated {
+            condition: condition.into(),
+            grant: grant.map(demand_of),
+        }
+    }
+
+    const LOC: &str = "conditions.locations.excludeLocations";
+    const RISK: &str = "conditions.userRiskLevels";
+
+    #[test]
+    fn combine_a_decided_block_wins_over_an_undecided_policy() {
+        let c = case(DeviceState::Unmanaged);
+        let block = applies(vec![Control::Block]);
+        let loc = undecided(LOC, Some(vec![Control::Block]));
+        for order in [
+            vec![("a", &block), ("b", &loc)],
+            vec![("b", &loc), ("a", &block)],
+        ] {
+            assert_eq!(combine_results(&order, &c).0, Outcome::Blocked);
+        }
+    }
+
+    #[test]
+    fn combine_keeps_the_decided_outcome_and_names_what_may_also_apply() {
+        let c = case(DeviceState::Unmanaged);
+        let mfa = applies(vec![Control::Mfa]);
+        let loc = undecided(LOC, Some(vec![Control::Block]));
+        let want = Outcome::Partly {
+            decided: Box::new(Outcome::MfaOnly),
+            also_if: vec![AlsoIf {
+                policy_id: "b".into(),
+                condition: LOC.into(),
+                would: Would::Block,
+            }],
+        };
+        for order in [
+            vec![("a", &mfa), ("b", &loc)],
+            vec![("b", &loc), ("a", &mfa)],
+        ] {
+            assert_eq!(combine_results(&order, &c).0, want);
+        }
+        assert_eq!(
+            want.to_string(),
+            "MFA only; also blocked if policy b applies (can't tell: conditions.locations.excludeLocations)"
+        );
+    }
+
+    #[test]
+    fn combine_real_tenant_shape_mfa_for_all_plus_an_unreadable_risk_policy() {
+        // An MFA-for-all policy, and a user-risk policy that no generated case can decide, whose
+        // grant the model doesn't know (risk remediation): MFA, plus "not known", never wiped.
+        let c = case(DeviceState::Unmanaged);
+        let mfa = applies(vec![Control::Mfa]);
+        let risk = undecided(
+            RISK,
+            Some(vec![Control::Other {
+                member: "builtInControls".into(),
+                value: "riskRemediation".into(),
+            }]),
+        );
+        let out = combine_results(&[("mfa", &mfa), ("risk", &risk)], &c).0;
+        assert_eq!(
+            out,
+            Outcome::Partly {
+                decided: Box::new(Outcome::MfaOnly),
+                also_if: vec![AlsoIf {
+                    policy_id: "risk".into(),
+                    condition: RISK.into(),
+                    would: Would::NotKnown,
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn combine_only_undecided_stays_not_evaluated_and_a_no_control_policy_adds_nothing() {
+        let c = case(DeviceState::Unmanaged);
+        let loc = undecided(LOC, Some(vec![Control::Block]));
+        let risk = undecided(RISK, None);
+        assert_eq!(
+            combine_results(&[("a", &loc), ("b", &risk)], &c).0,
+            Outcome::NotEvaluated {
+                policy_id: "a".into(),
+                condition: LOC.into(),
+            }
+        );
+        // An undecided policy that demands no control can't change anything.
+        let mfa = applies(vec![Control::Mfa]);
+        let nothing = undecided(LOC, Some(vec![]));
+        assert_eq!(
+            combine_results(&[("a", &mfa), ("b", &nothing)], &c).0,
+            Outcome::MfaOnly
+        );
+        // An undecided MFA policy over a decided nothing-required: partly, never plain "nothing".
+        let none = applies(vec![]);
+        let maybe_mfa = undecided(RISK, Some(vec![Control::Mfa]));
+        assert_eq!(
+            combine_results(&[("a", &none), ("b", &maybe_mfa)], &c).0,
+            Outcome::Partly {
+                decided: Box::new(Outcome::NothingRequired),
+                also_if: vec![AlsoIf {
+                    policy_id: "b".into(),
+                    condition: RISK.into(),
+                    would: Would::Require {
+                        requirement: Box::new(Outcome::MfaOnly)
+                    },
+                }],
+            }
+        );
     }
 }

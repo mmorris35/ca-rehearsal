@@ -169,6 +169,25 @@ impl Settings {
     }
 }
 
+/// The verdict's sentences (`data/rehearsal.json` "wording").
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wording {
+    pub no_counted_sign_ins: String,
+}
+
+impl Wording {
+    pub fn from_data() -> Wording {
+        #[derive(Deserialize)]
+        struct File {
+            wording: Wording,
+        }
+        serde_json::from_str::<File>(DEFAULT_SETTINGS)
+            .expect("data/rehearsal.json has wording")
+            .wording
+    }
+}
+
 /// One optional column of the group key: read from a named sign-in property, or not read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -430,6 +449,9 @@ pub enum Verdict {
     No,
     /// The sign-ins read was not complete, so the groups may be missing.
     NotDecided,
+    /// No sign-in in the data is one a report-only policy applies to: zero problems out of zero
+    /// is not a yes. The reason is in `Readiness::reason`, worded in data/rehearsal.json.
+    CantTell,
 }
 
 impl Verdict {
@@ -438,6 +460,7 @@ impl Verdict {
             Verdict::Yes => "yes",
             Verdict::No => "no",
             Verdict::NotDecided => "not decided",
+            Verdict::CantTell => "can't tell",
         }
     }
 }
@@ -458,15 +481,22 @@ pub struct Readiness {
     #[serde(default)]
     pub cant_tell: usize,
     pub sign_ins_read: ReadStatus,
+    /// Why the verdict is what it is, when the counts alone don't say (CantTell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl Readiness {
     /// The one-line headline.
     pub fn headline(&self) -> String {
         format!(
-            "ready to enforce: {} (days of data {} of minimum {}, unexplained or ambiguous groups \
-             {}, fix-first groups {})",
+            "ready to enforce: {}{} (days of data {} of minimum {}, unexplained or ambiguous \
+             groups {}, fix-first groups {})",
             self.verdict.text(),
+            self.reason
+                .as_ref()
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default(),
             self.days_of_data,
             self.minimum_days,
             self.unexplained_or_ambiguous,
@@ -811,6 +841,8 @@ pub fn rehearsal(
     let days = days_of_data(sign_ins);
     let verdict = if sign_ins_read != ReadStatus::Complete {
         Verdict::NotDecided
+    } else if counted == 0 {
+        Verdict::CantTell
     } else if days >= minimum_days
         && unexplained_or_ambiguous == 0
         && fix_first == 0
@@ -832,6 +864,8 @@ pub fn rehearsal(
             intended,
             cant_tell,
             sign_ins_read,
+            reason: (verdict == Verdict::CantTell)
+                .then(|| Wording::from_data().no_counted_sign_ins),
         },
         sign_ins: sign_ins.len(),
         counted_sign_ins: counted,

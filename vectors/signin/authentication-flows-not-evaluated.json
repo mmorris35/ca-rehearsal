@@ -128,16 +128,19 @@
     "roles": []
   },
   "expected": {
-    "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000037",
-        "condition": "conditions.authenticationFlows"
-      }
-    },
+    "outcome": "mfaOnly",
     "policies": {
       "00000000-0000-0000-0000-000000000037": {
         "notEvaluated": {
-          "condition": "conditions.authenticationFlows"
+          "condition": "conditions.authenticationFlows",
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
         }
       },
       "00000000-0000-0000-0000-000000000011": {

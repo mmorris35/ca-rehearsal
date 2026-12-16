@@ -278,7 +278,7 @@ pub fn summary(report: &CoverageReport) -> String {
     s.push_str(&format!(
         "users {} ({} enabled), policies {} ({} counted), cases {}, not-evaluated cells {}; \
          at rest: blocked {}, MFA plus device {}, MFA only {}, device only {}, nothing required \
-         {}, not evaluated {}, cannot be met {}; activated rows {}",
+         {}, not evaluated {}, partly can't tell {}, cannot be met {}; activated rows {}",
         h.users,
         h.enabled_users,
         h.policies,
@@ -291,6 +291,7 @@ pub fn summary(report: &CoverageReport) -> String {
         b.device_only,
         b.nothing_required,
         b.not_evaluated,
+        b.partly_cant_tell,
         b.cannot_be_met,
         h.activated_rows,
     ));

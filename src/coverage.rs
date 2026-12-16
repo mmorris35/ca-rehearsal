@@ -15,7 +15,7 @@ use crate::gate;
 use crate::policy::{member_set, GuestsOrExternalUsers, Policy, PolicyState, Users};
 use crate::sha256;
 use crate::signin::{
-    applicability, evaluate, Account, Alternative, CanBeMet, EvaluateOptions, GrantDemand,
+    applicability, evaluate, Account, AlsoIf, Alternative, CanBeMet, EvaluateOptions, GrantDemand,
     NotApplying, Outcome, PolicyResult, SignInCase, Via,
 };
 use crate::strength::StrengthCatalog;
@@ -396,6 +396,9 @@ pub enum TraceResult {
     DoesNotApply(NotApplying),
     NotEvaluated {
         condition: String,
+        /// What the policy demands if it applies (see [`PolicyResult::NotEvaluated`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant: Option<GrantDemand>,
     },
     /// The user's membership can't be decided from the reads, and it would change whether the
     /// policy applies.
@@ -410,7 +413,9 @@ impl From<PolicyResult> for TraceResult {
         match r {
             PolicyResult::Applies { via, grant } => TraceResult::Applies { via, grant },
             PolicyResult::DoesNotApply(n) => TraceResult::DoesNotApply(n),
-            PolicyResult::NotEvaluated { condition } => TraceResult::NotEvaluated { condition },
+            PolicyResult::NotEvaluated { condition, grant } => {
+                TraceResult::NotEvaluated { condition, grant }
+            }
         }
     }
 }
@@ -450,6 +455,13 @@ pub enum PairOutcome {
         policy_id: String,
         because: Missing,
     },
+    /// Decided by the policies that could be evaluated, while another may also apply (see
+    /// [`Outcome::Partly`]). Counted only as "partly can't tell", never as its decided outcome.
+    Partly {
+        decided: Box<PairOutcome>,
+        #[serde(rename = "alsoIf")]
+        also_if: Vec<AlsoIf>,
+    },
 }
 
 impl PairOutcome {
@@ -475,6 +487,10 @@ impl From<Outcome> for PairOutcome {
             } => PairOutcome::NotEvaluated {
                 policy_id,
                 condition,
+            },
+            Outcome::Partly { decided, also_if } => PairOutcome::Partly {
+                decided: Box::new(PairOutcome::from(*decided)),
+                also_if,
             },
         }
     }
@@ -524,6 +540,10 @@ pub struct Bins {
     pub device_only: usize,
     pub nothing_required: usize,
     pub not_evaluated: usize,
+    /// Decided by some policies while another may also apply: never counted under its decided
+    /// outcome, so an undecided policy can't make a count look better than it is.
+    #[serde(default)]
+    pub partly_cant_tell: usize,
     /// Required, but this case cannot meet it.
     pub cannot_be_met: usize,
 }
@@ -533,6 +553,10 @@ impl Bins {
         self.rows += 1;
         if row.outcome.is_not_evaluated() {
             self.not_evaluated += 1;
+            return;
+        }
+        if matches!(row.outcome, PairOutcome::Partly { .. }) {
+            self.partly_cant_tell += 1;
             return;
         }
         if matches!(row.can_be_met, Some(CanBeMet::No { .. })) {
@@ -545,7 +569,9 @@ impl Bins {
             PairOutcome::MfaOnly => self.mfa_only += 1,
             PairOutcome::DeviceOnly => self.device_only += 1,
             PairOutcome::NothingRequired => self.nothing_required += 1,
-            PairOutcome::NotEvaluated { .. } | PairOutcome::NotEvaluatedRead { .. } => {}
+            PairOutcome::NotEvaluated { .. }
+            | PairOutcome::NotEvaluatedRead { .. }
+            | PairOutcome::Partly { .. } => {}
         }
     }
 
@@ -557,6 +583,7 @@ impl Bins {
             + self.device_only
             + self.nothing_required
             + self.not_evaluated
+            + self.partly_cant_tell
             + self.cannot_be_met
     }
 }
@@ -1420,6 +1447,7 @@ fn pair_trace(
             .cloned()
             .unwrap_or(PolicyResult::NotEvaluated {
                 condition: "state".into(),
+                grant: None,
             });
         let result = match &scope_state {
             Some(CellState::NotEvaluated { because }) if because.is_read() => {
@@ -1495,9 +1523,58 @@ fn membership_probe(
         PolicyResult::DoesNotApply(r @ NotApplying::Condition { .. }) => {
             TraceResult::DoesNotApply(r)
         }
-        PolicyResult::NotEvaluated { condition } => TraceResult::NotEvaluated { condition },
+        PolicyResult::NotEvaluated { condition, grant } => {
+            TraceResult::NotEvaluated { condition, grant }
+        }
         _ => TraceResult::NotEvaluatedRead {
             because: because.clone(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(outcome: PairOutcome) -> OutcomeRow {
+        OutcomeRow {
+            user_id: "u".into(),
+            case_id: "c".into(),
+            activated: false,
+            outcome,
+            can_be_met: Some(CanBeMet::Yes),
+            listed_exception: false,
+            trace: "t".into(),
+        }
+    }
+
+    // Review B1 on the cover design: a partly decided row is never counted under its decided
+    // outcome (so "nothing required" or "MFA only" can't be inflated by an undecided policy).
+    #[test]
+    fn a_partly_decided_row_counts_only_as_partly_cant_tell() {
+        let mut b = Bins::default();
+        for decided in [PairOutcome::NothingRequired, PairOutcome::MfaOnly] {
+            b.add(&row(PairOutcome::Partly {
+                decided: Box::new(decided),
+                also_if: vec![AlsoIf {
+                    policy_id: "p".into(),
+                    condition: "conditions.userRiskLevels".into(),
+                    would: crate::signin::Would::Block,
+                }],
+            }));
+        }
+        assert_eq!(
+            (b.partly_cant_tell, b.nothing_required, b.mfa_only),
+            (2, 0, 0)
+        );
+        assert_eq!(b.total(), b.rows);
+        // Positive control: the same decided outcomes alone count under themselves.
+        b.add(&row(PairOutcome::NothingRequired));
+        b.add(&row(PairOutcome::MfaOnly));
+        assert_eq!(
+            (b.partly_cant_tell, b.nothing_required, b.mfa_only),
+            (2, 1, 1)
+        );
+        assert_eq!(b.total(), b.rows);
     }
 }

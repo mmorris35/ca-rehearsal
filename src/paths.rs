@@ -176,6 +176,7 @@ pub fn sign_in_results(
             },
             None => PolicyResult::NotEvaluated {
                 condition: format!("policy {id} is in the sign-in log but was not read"),
+                grant: None,
             },
         };
         match result.as_str() {
@@ -190,6 +191,7 @@ pub fn sign_in_results(
             other => {
                 let r = PolicyResult::NotEvaluated {
                     condition: format!("the sign-in log says \"{other}\" for policy {id}"),
+                    grant: policy.map(|p| demand(p.grant_controls.as_ref(), catalog)),
                 };
                 let report_only = policy.map(|p| p.state_kind()) == Some(PolicyState::ReportOnly);
                 if !report_only {

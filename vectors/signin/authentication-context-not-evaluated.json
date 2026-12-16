@@ -126,16 +126,19 @@
     "roles": []
   },
   "expected": {
-    "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000037",
-        "condition": "conditions.applications.includeAuthenticationContextClassReferences"
-      }
-    },
+    "outcome": "mfaOnly",
     "policies": {
       "00000000-0000-0000-0000-000000000037": {
         "notEvaluated": {
-          "condition": "conditions.applications.includeAuthenticationContextClassReferences"
+          "condition": "conditions.applications.includeAuthenticationContextClassReferences",
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
         }
       },
       "00000000-0000-0000-0000-000000000011": {
