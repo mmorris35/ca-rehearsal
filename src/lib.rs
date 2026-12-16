@@ -28,6 +28,7 @@ pub mod device_filter;
 pub mod gate;
 pub mod mfa;
 pub mod overview;
+pub mod pages;
 pub mod paths;
 pub mod policy;
 pub mod rehearsal;

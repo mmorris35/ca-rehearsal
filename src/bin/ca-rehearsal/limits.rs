@@ -17,6 +17,8 @@ pub struct Limits {
     pub backoff_seconds: u64,
     /// The most sign-in cases a report may have.
     pub max_cases: usize,
+    /// The largest HTML page written; a bigger report is paged by account class.
+    pub max_page_bytes: usize,
     /// How long the browser sign-in waits for the browser to come back.
     pub browser_sign_in_wait_seconds: u64,
 }

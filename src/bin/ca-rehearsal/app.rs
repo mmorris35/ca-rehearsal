@@ -12,9 +12,10 @@ use crate::limits::Limits;
 use crate::output::{self, OutputError};
 use ca_rehearsal::classes::account_classes;
 use ca_rehearsal::coverage::{CoverageReport, ReadStatus};
+use ca_rehearsal::pages::{report_pages, section_sizes, DETAILS_DIR};
 use ca_rehearsal::report::{
     account_classes_csv, classed_outcomes_csv, classed_traces_json, groups_csv, matrix_csv,
-    outcomes_csv, rehearsal_json, report_html_with_rehearsal, traces_json,
+    outcomes_csv, rehearsal_json, traces_json,
 };
 use ca_rehearsal::{
     coverage, default_cases, default_causes, excluded_applications, rehearsal, risk_classes,
@@ -49,6 +50,8 @@ pub enum CliError {
     Snapshot(String),
     /// The sign-ins carry a hidden result: the rehearsal view refuses them by name.
     Rehearsal(RehearsalError),
+    /// The report could not be paged (a summary over the cap, or one case over it).
+    Pages(String),
     /// The account classes could not be built (an account id equals the class token).
     Classes(String),
 }
@@ -81,6 +84,7 @@ impl fmt::Display for CliError {
             CliError::Snapshot(m) => write!(f, "snapshot: {m}"),
             CliError::Rehearsal(e) => write!(f, "rehearsal: {e}"),
             CliError::Classes(m) => write!(f, "account classes: {m}"),
+            CliError::Pages(m) => write!(f, "report pages: {m}"),
         }
     }
 }
@@ -198,7 +202,7 @@ fn live(a: &LiveArgs, deps: &mut Deps) -> Result<(), CliError> {
         )
         .map_err(CliError::Unauthorized)?
     };
-    write_outputs(&raw, &exceptions, &a.out, a.expand_outcomes, deps)
+    write_outputs(&raw, &exceptions, &a.out, a.expand_outcomes, a.force, deps)
 }
 
 fn replay(a: &ReplayArgs, deps: &mut Deps) -> Result<(), CliError> {
@@ -215,7 +219,10 @@ fn replay(a: &ReplayArgs, deps: &mut Deps) -> Result<(), CliError> {
         )));
     }
     output::prepare(&a.out, a.force)?;
-    write_outputs(&raw, &exceptions, &a.out, a.expand_outcomes, deps)
+    if let Some(n) = a.max_page_bytes {
+        deps.limits.max_page_bytes = n;
+    }
+    write_outputs(&raw, &exceptions, &a.out, a.expand_outcomes, a.force, deps)
 }
 
 /// The snapshot file: every raw read with its status.
@@ -344,6 +351,7 @@ fn write_outputs(
     exceptions: &[String],
     dir: &Path,
     expand_outcomes: bool,
+    force: bool,
     deps: &mut Deps,
 ) -> Result<(), CliError> {
     output::write(dir, "snapshot.json", &snapshot_json(raw))?;
@@ -376,16 +384,43 @@ fn write_outputs(
         ("traces.json", traces),
         ("groups.csv", groups_csv(&rehearsal)),
         ("report.json", rehearsal_json(&rehearsal)),
-        (
-            "report.html",
-            report_html_with_rehearsal(&report, &rehearsal),
-        ),
     ] {
         output::write(dir, name, &text)?;
+    }
+    // Report paging design v4, C2: one report.html under maxPageBytes; else a summary and one page
+    // per account class in details/ (an earlier run's class pages are removed first).
+    let paged = report_pages(&report, Some(&rehearsal), deps.limits.max_page_bytes)
+        .map_err(|e| CliError::Pages(e.to_string()))?;
+    output::write(dir, "report.html", &paged.report_html)?;
+    if !paged.pages.is_empty() || dir.join(DETAILS_DIR).exists() {
+        output::prepare_details(dir, DETAILS_DIR, force)?;
+    }
+    for p in &paged.pages {
+        output::write(dir, &p.path, &p.html)?;
     }
     let _ = writeln!(deps.out, "{}", dir.display());
     // The headline is printed every time, with its counts.
     let _ = writeln!(deps.out, "{}", rehearsal.readiness.headline());
     let _ = writeln!(deps.out, "{}", summary(&report));
+    // The page sizes, and the summary's bytes per section (review note N2).
+    let _ = writeln!(
+        deps.out,
+        "report.html {} bytes; {} class pages{}",
+        paged.report_html.len(),
+        paged.pages.len(),
+        paged
+            .pages
+            .iter()
+            .map(|p| p.html.len())
+            .max()
+            .map(|m| format!(", the largest {m} bytes"))
+            .unwrap_or_default()
+    );
+    for (id, bytes) in section_sizes(&paged.report_html) {
+        let _ = writeln!(deps.out, "  report.html section {id}: {bytes} bytes");
+    }
+    for p in &paged.pages {
+        let _ = writeln!(deps.out, "  {} {} bytes", p.path, p.html.len());
+    }
     Ok(())
 }

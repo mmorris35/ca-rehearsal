@@ -1,9 +1,10 @@
 {
-  "_source": "Limits of the command-line tool. See docs/p5a-notes.md.",
+  "_source": "Limits of the command-line tool. See docs/p5a-notes.md. maxPageBytes: the largest HTML page the report writes; a bigger report is split into report.html (a summary) and details/class-*.html pages (report paging design v4, C2).",
   "maxPagesPerRead": 500,
   "maxRetries": 4,
   "maxRetryAfterSeconds": 300,
   "backoffSeconds": 2,
   "maxCases": 2000,
-  "browserSignInWaitSeconds": 600
+  "browserSignInWaitSeconds": 600,
+  "maxPageBytes": 8000000
 }

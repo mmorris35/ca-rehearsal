@@ -1892,3 +1892,98 @@ fn class_outcomes_join_back_to_the_per_account_file() {
     // Fewer class rows than per-account rows whenever two accounts share a class.
     assert!(class_rows.len() <= want.len());
 }
+
+// Report paging C2, review R1: a re-run never leaves another run's class pages behind. With --force
+// the class pages the tool wrote earlier (details/class-*.html) are removed, nothing else is; a
+// details that is a symlink or a file is refused.
+#[test]
+fn details_folder_is_cleaned_of_old_class_pages_only_and_never_followed() {
+    let out = temp_dir("details");
+    fs::create_dir_all(out.join("details")).unwrap();
+    for n in [
+        "class-001.html",
+        "class-002.html",
+        "class-003-a.html",
+        "notes.txt",
+    ] {
+        fs::write(out.join("details").join(n), "x").unwrap();
+    }
+    crate::output::prepare_details(&out, "details", false).unwrap();
+    assert!(
+        out.join("details/class-003-a.html").exists(),
+        "without --force nothing is removed"
+    );
+    crate::output::prepare_details(&out, "details", true).unwrap();
+    let left: Vec<String> = fs::read_dir(out.join("details"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(left, ["notes.txt"]);
+    // A details that is a file, or a symlink to a folder, is refused and left as it is.
+    let as_file = temp_dir("details-file");
+    fs::create_dir_all(&as_file).unwrap();
+    fs::write(as_file.join("details"), "x").unwrap();
+    assert!(crate::output::prepare_details(&as_file, "details", true).is_err());
+    #[cfg(unix)]
+    {
+        let as_link = temp_dir("details-link");
+        fs::create_dir_all(&as_link).unwrap();
+        let target = temp_dir("details-target");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("class-009.html"), "keep").unwrap();
+        std::os::unix::fs::symlink(&target, as_link.join("details")).unwrap();
+        assert!(crate::output::prepare_details(&as_link, "details", true).is_err());
+        assert!(target.join("class-009.html").exists());
+    }
+}
+
+// R1 through the command line: a paged run, then a --force run whose report fits on one page,
+// leaves no class page from the first run.
+#[test]
+fn a_force_rerun_removes_the_previous_runs_class_pages() {
+    let raw = fixture();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let first = temp_dir("pages-first");
+    assert_eq!(run_live(&mut net, limits(), &first).code, 0);
+    let one_page = fs::read_to_string(first.join("report.html")).unwrap().len();
+    let paged = temp_dir("pages-paged");
+    let mut idle = FakeNet::new(Pages::default());
+    let (fp, pp) = (first.display().to_string(), paged.display().to_string());
+    let small = Limits {
+        max_page_bytes: one_page - 1,
+        ..limits()
+    };
+    let run = run_cli(
+        &mut idle,
+        small,
+        &["replay", fp.as_str(), "--out", pp.as_str()],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    let pages = |d: &Path| -> usize {
+        fs::read_dir(d.join("details"))
+            .map(|r| {
+                r.filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("class-")
+                })
+                .count()
+            })
+            .unwrap_or(0)
+    };
+    assert!(pages(&paged) > 0, "the first replay was paged");
+    assert!(run.out.contains("class pages"), "{}", run.out);
+    let run = run_cli(
+        &mut idle,
+        limits(),
+        &["replay", fp.as_str(), "--out", pp.as_str(), "--force"],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(
+        pages(&paged),
+        0,
+        "no class page from the earlier run is left"
+    );
+}
