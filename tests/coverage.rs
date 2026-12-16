@@ -936,3 +936,64 @@ fn an_mfa_policy_that_excludes_one_app_still_covers_every_other_app() {
         PairOutcome::Partly { .. }
     ));
 }
+
+// Risk-split design R1, the real-tenant shape: MFA for all users, plus a Microsoft-managed policy
+// for high user risk whose grant (risk remediation) the matcher does not model. Each case is a
+// what-if at one user-risk class from the read: below "high" the risk policy does not apply and the
+// cell is decided (MFA only); at "high" it applies and its grant is named as not modelled.
+#[test]
+fn risk_is_a_case_dimension_so_a_risk_policy_decides_on_every_case() {
+    let mfa = policy(
+        P1,
+        "Require MFA",
+        json!({"includeUsers": ["All"]}),
+        &["mfa"],
+    );
+    let mut risk = policy(
+        P2,
+        "Risk",
+        json!({"includeUsers": ["All"]}),
+        &["riskRemediation"],
+    );
+    risk["conditions"]["userRiskLevels"] = json!(["high"]);
+    let s = snapshot(vec![mfa, risk], vec![user(U1, "Avery One")], json!({}));
+    let user = ca_rehearsal::risk_classes(&s.policies, ca_rehearsal::RiskDimension::User);
+    let sign_in = ca_rehearsal::risk_classes(&s.policies, ca_rehearsal::RiskDimension::SignIn);
+    let split = ca_rehearsal::split_risk(cases(BROWSER_CASE), &user, &sign_in, 10_000).unwrap();
+    assert_eq!(split.len(), 2);
+    let r = run(&s, &split);
+    let at = |class: &str| {
+        let case = split
+            .iter()
+            .find(|c| c.id.ends_with(&format!("/userRisk={class}")))
+            .unwrap();
+        r.outcomes
+            .iter()
+            .find(|o| o.case_id == case.id)
+            .unwrap()
+            .outcome
+            .clone()
+    };
+    assert_eq!(at("none+low+medium"), PairOutcome::MfaOnly);
+    assert_eq!(
+        at("high"),
+        PairOutcome::Partly {
+            decided: Box::new(PairOutcome::MfaOnly),
+            also_if: vec![ca_rehearsal::AlsoIf {
+                policy_id: P2.into(),
+                condition: "grantControls.builtInControls".into(),
+                would: ca_rehearsal::Would::NotKnown,
+            }],
+        }
+    );
+    // Not one cell is partly because of the risk condition itself.
+    assert!(r.traces.values().all(|t| match &t.outcome {
+        PairOutcome::Partly { also_if, .. } =>
+            also_if.iter().all(|a| !a.condition.contains("RiskLevels")),
+        _ => true,
+    }));
+    // Positive control: without the split the risk condition is undecided on the case.
+    let r = run(&s, &cases(BROWSER_CASE));
+    assert!(matches!(&rows(&r, U1)[0].outcome,
+        PairOutcome::Partly { also_if, .. } if also_if[0].condition == "conditions.userRiskLevels"));
+}
