@@ -1342,11 +1342,7 @@ pub fn policy_rows(r: &RehearsalReport) -> Vec<PolicyRow> {
                 .iter()
                 .filter(|g| g.key.policy_id == p.id)
                 .collect();
-            let count = |word: &str| {
-                mine.iter()
-                    .filter(|g| g.explanation.word() == word)
-                    .count()
-            };
+            let count = |word: &str| mine.iter().filter(|g| g.explanation.word() == word).count();
             let people_n = distinct_people(mine.iter().copied());
             PolicyRow {
                 policy_id: p.id.clone(),

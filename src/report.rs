@@ -417,6 +417,7 @@ body{background:#ffffff}\
 .board .differs{font-weight:bold;fill:#9b1c1c}.pick-row label{margin-right:1em}\
 #p-caption{font-weight:bold;margin:0.4em 0 0}\
 .tabs{display:flex;flex-wrap:wrap;gap:0.3em;border-bottom:2px solid #c8c8c8;margin:0.5em 0 1em}\
+.tabs.hide{display:none}\
 .tabs [role=tab]{font:inherit;font-size:1.05em;padding:0.5em 1.1em;border:1px solid #c8c8c8;border-bottom:none;border-radius:6px 6px 0 0;background:#f0f0f0;color:#1b1b1b;cursor:pointer;margin-bottom:-2px}\
 .tabs [role=tab][aria-selected=true]{background:#ffffff;font-weight:bold;border-bottom:2px solid #ffffff}\
 .tabs [role=tab]:focus-visible{outline:3px solid #1b1b1b;outline-offset:-3px}\
@@ -1266,7 +1267,8 @@ pub const TABS: [(&str, &str); 6] = [
 /// The tab bar. It starts hidden (`hide`): with scripts off every panel is on the page in order
 /// under its own heading, so there is nothing to switch. The script shows the bar.
 fn tab_bar() -> String {
-    let mut s = String::from("<div class=\"tabs hide\" role=\"tablist\" aria-label=\"Report tabs\">");
+    let mut s =
+        String::from("<div class=\"tabs hide\" role=\"tablist\" aria-label=\"Report tabs\">");
     for (i, (id, label)) in TABS.iter().enumerate() {
         s.push_str(&format!(
             "<button type=\"button\" role=\"tab\" id=\"tab-{id}\" aria-controls=\"panel-{id}\" \

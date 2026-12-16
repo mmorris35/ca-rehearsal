@@ -8,9 +8,7 @@ use ca_rehearsal::overview::{
     fix_list, fixes_view, not_read_sentence, policy_rows, verdict_sentence, FixItem, FixesView,
 };
 use ca_rehearsal::rehearsal::{CauseMatch, Explanation, Group};
-use ca_rehearsal::report::{
-    csp_hash, html_escape, report_html, report_html_with_rehearsal, TABS,
-};
+use ca_rehearsal::report::{csp_hash, html_escape, report_html, report_html_with_rehearsal, TABS};
 use ca_rehearsal::{OutcomeKind, RehearsalReport};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,7 +99,10 @@ fn items_check(items: &[FixItem], r: &RehearsalReport) -> Result<(), String> {
         }
         match it.kind {
             "needs-a-look" if groups.len() != 1 => {
-                return Err(format!("needs-a-look item {n} holds {} groups", groups.len()));
+                return Err(format!(
+                    "needs-a-look item {n} holds {} groups",
+                    groups.len()
+                ));
             }
             "fix-first" | "intended" if ids.contains(&None) => {
                 return Err(format!("item {n} has no cause row but is {}", it.kind));
@@ -120,7 +121,11 @@ fn items_check(items: &[FixItem], r: &RehearsalReport) -> Result<(), String> {
             return Err(format!("item {n}: counts do not match its groups"));
         }
         if n > 0 && rank(items[n - 1].kind) > rank(it.kind) {
-            return Err(format!("item {n} ({}) comes after {}", it.kind, items[n - 1].kind));
+            return Err(format!(
+                "item {n} ({}) comes after {}",
+                it.kind,
+                items[n - 1].kind
+            ));
         }
     }
     let counted: BTreeSet<usize> = r
@@ -197,7 +202,10 @@ fn policies_table_check(panel_html: &str, r: &RehearsalReport) -> Result<(), Str
         if cells.first() != Some(&html_escape(&p.name).as_str())
             || cells.get(1) != Some(&html_escape(&line.hit_text).as_str())
         {
-            return Err(format!("row for {} does not print the library's line", p.name));
+            return Err(format!(
+                "row for {} does not print the library's line",
+                p.name
+            ));
         }
     }
     let lower = panel_html.to_lowercase();
@@ -225,7 +233,9 @@ fn sections(html: &str) -> BTreeMap<String, String> {
     }
     let a = html.find(cov).unwrap();
     let b = html.find("<script type=\"application/json\"").unwrap();
-    let region = html[a..b].strip_suffix("</section>\n").unwrap_or(&html[a..b]);
+    let region = html[a..b]
+        .strip_suffix("</section>\n")
+        .unwrap_or(&html[a..b]);
     out.insert("coverage".into(), region.to_string());
     out
 }
@@ -235,7 +245,11 @@ fn sections_check(html: &str, main_key: &str) -> Result<(), String> {
     let main = main[main_key].as_object().ok_or("no main sections")?;
     let now = sections(html);
     if now.len() != main.len() {
-        return Err(format!("{} sections now, {} at main", now.len(), main.len()));
+        return Err(format!(
+            "{} sections now, {} at main",
+            now.len(),
+            main.len()
+        ));
     }
     for (k, v) in main {
         if now.get(k).map(String::as_str) != v.as_str() {
@@ -248,7 +262,14 @@ fn sections_check(html: &str, main_key: &str) -> Result<(), String> {
 /// Check 7 (JS computes a count): the script never names an element of the Fixes or Policies
 /// tabs, so it cannot write into them.
 fn script_leaves_fixes_static(script: &str) -> Result<(), String> {
-    for bad in ["fx-", "pol-", "panel-fixes", "panel-policies", "fixitem", "badge"] {
+    for bad in [
+        "fx-",
+        "pol-",
+        "panel-fixes",
+        "panel-policies",
+        "fixitem",
+        "badge",
+    ] {
         if script.contains(bad) {
             return Err(format!("the script names {bad:?}"));
         }
@@ -345,7 +366,10 @@ fn unexplained_and_ambiguous_groups_are_needs_a_look_items_one_each() {
     };
     let items = fix_list(&r);
     items_check(&items, &r).unwrap();
-    let look: Vec<&FixItem> = items.iter().filter(|it| it.kind == "needs-a-look").collect();
+    let look: Vec<&FixItem> = items
+        .iter()
+        .filter(|it| it.kind == "needs-a-look")
+        .collect();
     assert_eq!(look.len(), 2);
     assert_eq!(look[1].cause_id, "ambiguous");
     assert!(look[1].why.contains("2 cause rows match"));
@@ -360,7 +384,10 @@ fn unexplained_and_ambiguous_groups_are_needs_a_look_items_one_each() {
 fn verdict_and_could_not_be_read_sentences_come_from_the_library() {
     let (html, c, r) = page();
     let v = fixes_view(&c, Some(&r));
-    assert_eq!(v.verdict, "2 people would lose access; do these 2 things first");
+    assert_eq!(
+        v.verdict,
+        "2 people would lose access; do these 2 things first"
+    );
     assert_eq!((v.affected_people, v.fix_first_items), (2, 2));
     assert_eq!(v.verdict_key, "no", "the readiness verdict's colour");
     assert_eq!(
@@ -368,13 +395,19 @@ fn verdict_and_could_not_be_read_sentences_come_from_the_library() {
         "2 sign-in fields could not be read (compliant network, named location); a policy \
          condition that needs one of them is shown as not evaluated rather than guessed."
     );
-    assert_eq!(not_read_sentence(&[]), "Every sign-in field the rehearsal uses could be read.");
+    assert_eq!(
+        not_read_sentence(&[]),
+        "Every sign-in field the rehearsal uses could be read."
+    );
     let fixes = panel(&html, "fixes");
     assert!(fixes.contains(&html_escape(&v.verdict)));
     assert!(fixes.contains(&html_escape(&v.not_read)));
     assert!(fixes.contains("1 item is the block you intended and needs nothing."));
     // Zero and no-rehearsal cases.
-    assert_eq!(verdict_sentence(&[]), "Nobody would lose access; nothing to do first");
+    assert_eq!(
+        verdict_sentence(&[]),
+        "Nobody would lose access; nothing to do first"
+    );
     let none = fixes_view(&c, None);
     assert_eq!(none.verdict, "No sign-in rehearsal in this report");
     assert!(none.items.is_empty() && none.who.is_empty());
@@ -409,7 +442,9 @@ fn verdict_n_counts_distinct_people_including_a_needs_a_look_person() {
     assert!(v.who[0].would_block >= v.who[1].would_block);
     // The intended-only person counts in Who is affected, not in N.
     assert!(v.who.iter().any(|w| w.items_text == "intended 4"));
-    assert!(v.everyone_else.starts_with("Everyone else (2 enabled accounts)"));
+    assert!(v
+        .everyone_else
+        .starts_with("Everyone else (2 enabled accounts)"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -423,12 +458,27 @@ fn policies_rows_equal_the_single_policy_results_and_nothing_sums_them() {
     let rows = policy_rows(&r);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].hit_text, "4 would be blocked, 2 people");
-    assert_eq!((rows[0].intended, rows[0].fix_first, rows[0].needs_a_look), (3, 0, 0));
-    assert_eq!(rows[1].hit_text, "3 would be blocked and 1 asked for MFA, 2 people");
-    assert_eq!((rows[1].intended, rows[1].fix_first, rows[1].needs_a_look), (0, 3, 1));
-    assert_eq!(rows[2].hit_text, "nothing: no sign-in in the window would change");
+    assert_eq!(
+        (rows[0].intended, rows[0].fix_first, rows[0].needs_a_look),
+        (3, 0, 0)
+    );
+    assert_eq!(
+        rows[1].hit_text,
+        "3 would be blocked and 1 asked for MFA, 2 people"
+    );
+    assert_eq!(
+        (rows[1].intended, rows[1].fix_first, rows[1].needs_a_look),
+        (0, 3, 1)
+    );
+    assert_eq!(
+        rows[2].hit_text,
+        "nothing: no sign-in in the window would change"
+    );
     assert!(pol.contains("never added up"));
-    assert!(!pol.contains("<input") && !pol.contains("<button"), "no toggles");
+    assert!(
+        !pol.contains("<input") && !pol.contains("<button"),
+        "no toggles"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -443,7 +493,10 @@ fn pachinko_and_details_tabs_hold_main_0392c4e5_sections_byte_for_byte() {
     assert!(panel(&html, "pachinko").contains("<section class=\"ov\" id=\"ov-pachinko\">"));
     let details = panel(&html, "details");
     for id in ["ov-headline", "ov-users", "ov-heatmap"] {
-        assert!(details.contains(&format!("<section class=\"ov\" id=\"{id}\">")), "{id}");
+        assert!(
+            details.contains(&format!("<section class=\"ov\" id=\"{id}\">")),
+            "{id}"
+        );
     }
     assert!(details.contains("<h1>Conditional Access rehearsal</h1>"));
     assert!(details.contains("<h1>Conditional Access coverage</h1>"));
@@ -483,12 +536,19 @@ fn csp_hashes_match_the_tabbed_page_and_hostile_names_are_escaped() {
         "style-src '{}'",
         csp_hash(between(&html, "<style>", "</style>").unwrap())
     )));
-    assert!(!csp.contains("unsafe-inline") && csp.contains("connect-src 'none'") && csp.contains("img-src 'none'"));
+    assert!(
+        !csp.contains("unsafe-inline")
+            && csp.contains("connect-src 'none'")
+            && csp.contains("img-src 'none'")
+    );
     assert_eq!(html.matches("<script>").count(), 1);
     for id in ["fixes", "policies"] {
         let p = panel(&html, id);
         assert!(!p.contains(payload), "{id} carries the raw payload");
-        assert!(p.contains("&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&quot;"), "{id}");
+        assert!(
+            p.contains("&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;&amp;&quot;"),
+            "{id}"
+        );
         assert!(!p.contains("<img"), "{id}");
     }
     assert!(panel(&html, "fixes").contains("fix &lt;/script&gt;"));
@@ -518,7 +578,11 @@ fn tabs_are_in_order_fixes_is_selected_and_every_panel_is_on_the_page_without_sc
     }
     assert_eq!(TABS[0].0, "fixes");
     assert!(!html.contains("<section class=\"panel\" id=\"panel-fixes\" role=\"tabpanel\" aria-labelledby=\"tab-fixes\" tabindex=\"0\" hidden"));
-    assert_eq!(html.matches(" hidden>").count(), html.matches("<div class=\"board\"").count() - 1, "only the boards after the first are hidden in the HTML");
+    assert_eq!(
+        html.matches(" hidden>").count(),
+        html.matches("<div class=\"board\"").count() - 1,
+        "only the boards after the first are hidden in the HTML"
+    );
     assert!(panel(&html, "before-after").contains("Coming next"));
     assert!(panel(&html, "people").contains("Coming next"));
     let script = inline_script(&html);
@@ -551,7 +615,13 @@ fn mutant_merging_two_cause_ids_is_caught_by_items_check() {
     items[0].would_block += second.would_block;
     items[0].would_challenge += second.would_challenge;
     items[0].sign_ins += second.sign_ins;
-    assert_eq!(items_check(&items, &r), Err("item 0 mixes cause ids {Some(\"managed-not-compliant\"), Some(\"unmanaged-device\")}".into()));
+    assert_eq!(
+        items_check(&items, &r),
+        Err(
+            "item 0 mixes cause ids {Some(\"managed-not-compliant\"), Some(\"unmanaged-device\")}"
+                .into()
+        )
+    );
 }
 
 #[test]
@@ -565,7 +635,10 @@ fn mutant_total_row_summing_people_across_policies_is_caught_by_policies_table_c
         &format!("<tr><td>All policies</td><td>{people} people</td><td></td><td></td><td></td></tr>\n</tbody>"),
     );
     assert_ne!(mutant, pol);
-    assert_eq!(policies_table_check(&mutant, &r), Err("4 rows for 3 policies".into()));
+    assert_eq!(
+        policies_table_check(&mutant, &r),
+        Err("4 rows for 3 policies".into())
+    );
 }
 
 #[test]
