@@ -1050,6 +1050,13 @@ enum GrantEval {
     Alternatives(Vec<u8>),
     /// The grant does not map to an outcome; the member path.
     Unknown(String),
+    /// An AND grant in which some controls map and some don't: every control is required, so the
+    /// mapped ones are a decided floor (`bits`) and each unmapped one is named (member path and
+    /// value) as a requirement the tool does not model. Never for OR grants.
+    Partial {
+        bits: u8,
+        unmodelled: Vec<String>,
+    },
 }
 
 enum Item {
@@ -1096,15 +1103,36 @@ fn grant_eval(demand: &GrantDemand) -> GrantEval {
         if items.iter().any(|i| matches!(i, Item::Block)) {
             return GrantEval::Block;
         }
+        // AND: every control is required. The mapped ones set a decided floor; each unmapped one is
+        // named (with its value), never dropped (AND-partial design, key 25542807). All unmapped:
+        // nothing is decided, as before.
         let mut bits: u8 = 0;
-        for i in &items {
+        let mut mapped = false;
+        let mut unmodelled: Vec<String> = Vec::new();
+        let mut first_path = None;
+        for (i, c) in items.iter().zip(&demand.controls) {
             match i {
-                Item::Bits(b) => bits |= *b,
-                Item::Unmapped(p) => return GrantEval::Unknown(p.clone()),
+                Item::Bits(b) => {
+                    bits |= *b;
+                    mapped = true;
+                }
+                Item::Unmapped(p) => {
+                    first_path.get_or_insert_with(|| p.clone());
+                    unmodelled.push(match c {
+                        Control::Other { value, .. } => format!("{p}: {value}"),
+                        _ => p.clone(),
+                    });
+                }
                 Item::Block => {}
             }
         }
-        return GrantEval::Alternatives(vec![bits]);
+        if unmodelled.is_empty() {
+            return GrantEval::Alternatives(vec![bits]);
+        }
+        if !mapped {
+            return GrantEval::Unknown(first_path.unwrap_or_default());
+        }
+        return GrantEval::Partial { bits, unmodelled };
     }
     let mut alternatives = Vec::new();
     for i in &items {
@@ -1228,7 +1256,9 @@ pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> 
                             ),
                         }
                     }
-                    Some((_, GrantEval::Unknown(_))) | None => (Would::NotKnown, None),
+                    Some((_, GrantEval::Unknown(_) | GrantEval::Partial { .. })) | None => {
+                        (Would::NotKnown, None)
+                    }
                 };
                 undecided.push((
                     AlsoIf {
@@ -1251,6 +1281,23 @@ pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> 
                     None,
                 )),
                 GrantEval::Block => blocked = true,
+                GrantEval::Partial { bits, unmodelled } => {
+                    grants.push(Grant {
+                        id,
+                        alternatives: vec![bits],
+                        demand: grant.clone(),
+                    });
+                    for condition in unmodelled {
+                        undecided.push((
+                            AlsoIf {
+                                policy_id: id.to_string(),
+                                condition,
+                                would: Would::NotKnown,
+                            },
+                            None,
+                        ));
+                    }
+                }
                 GrantEval::Alternatives(alternatives) => grants.push(Grant {
                     id,
                     alternatives,
@@ -2745,5 +2792,89 @@ mod tests {
         // The question "All" asks (is every application covered?) still answers no.
         c.application = "All".into();
         assert_eq!(outcome(&[p], &c), Outcome::NothingRequired);
+    }
+
+    // AND-partial design (key 25542807): an AND grant keeps its mapped controls as a decided floor
+    // and names each unmapped control; OR grants and all-unmapped AND grants stay unknown.
+    fn and_of(controls: Vec<Control>, op: &str) -> PolicyResult {
+        PolicyResult::Applies {
+            via: Via::AllUsers,
+            grant: GrantDemand {
+                operator: Some(op.into()),
+                controls,
+            },
+        }
+    }
+
+    fn remediation() -> Control {
+        Control::Other {
+            member: "builtInControls".into(),
+            value: "riskRemediation".into(),
+        }
+    }
+
+    fn strength(multifactor: Option<bool>) -> Control {
+        Control::AuthenticationStrength {
+            id: Some("s".into()),
+            multifactor,
+        }
+    }
+
+    #[test]
+    fn and_grant_keeps_its_mapped_controls_and_names_the_unmapped_one() {
+        let c = case(DeviceState::Compliant);
+        let named = |decided: Outcome| Outcome::Partly {
+            decided: Box::new(decided),
+            also_if: vec![AlsoIf {
+                policy_id: "p".into(),
+                condition: "grantControls.builtInControls: riskRemediation".into(),
+                would: Would::NotKnown,
+            }],
+        };
+        let r = and_of(vec![strength(Some(true)), remediation()], "AND");
+        assert_eq!(combine_results(&[("p", &r)], &c).0, named(Outcome::MfaOnly));
+        let r = and_of(
+            vec![
+                Control::Device {
+                    name: "compliantDevice".into(),
+                },
+                remediation(),
+            ],
+            "AND",
+        );
+        assert_eq!(
+            combine_results(&[("p", &r)], &c).0,
+            named(Outcome::DeviceOnly)
+        );
+        // A block in an AND grant still blocks.
+        let r = and_of(vec![Control::Block, remediation()], "AND");
+        assert_eq!(combine_results(&[("p", &r)], &c).0, Outcome::Blocked);
+    }
+
+    #[test]
+    fn or_grants_and_all_unmapped_and_grants_stay_unknown() {
+        let c = case(DeviceState::Compliant);
+        let unknown = |condition: &str| Outcome::Partly {
+            decided: Box::new(Outcome::NothingRequired),
+            also_if: vec![AlsoIf {
+                policy_id: "p".into(),
+                condition: condition.into(),
+                would: Would::NotKnown,
+            }],
+        };
+        // OR: the unmapped control might be the weakest alternative, so nothing is decided.
+        let r = and_of(vec![Control::Mfa, remediation()], "OR");
+        assert_eq!(
+            combine_results(&[("p", &r)], &c).0,
+            unknown("grantControls.builtInControls")
+        );
+        // A single-factor-only strength is not MFA: with risk remediation nothing maps, so the
+        // decided part is never "MFA only" (review note on the key).
+        let r = and_of(vec![strength(Some(false)), remediation()], "AND");
+        let out = combine_results(&[("p", &r)], &c).0;
+        assert_eq!(out, unknown("grantControls.authenticationStrength"));
+        assert!(
+            !matches!(out, Outcome::Partly { ref decided, .. } if **decided == Outcome::MfaOnly)
+        );
     }
 }
