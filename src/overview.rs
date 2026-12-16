@@ -1612,57 +1612,78 @@ pub struct People {
 fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, String) {
     let pair = PairOutcome::from(p.outcome.clone());
     let e = ending(&pair, &p.can_be_met);
-    // The classifier's standing, when it has one, decides the colour; the replay's outcome
-    // and can-be-met decide only where the classifier counts nothing (today's ending, or a
-    // with-on ending that passes).
-    let state = match &p.standing {
-        Some(Standing::Blocked) => "red",
-        Some(Standing::Prompted) => "yellow",
-        Some(Standing::CantTell { .. }) => "grey",
-        None if matches!(p.can_be_met, Some(CanBeMet::No { .. })) => "red",
-        None if matches!(p.can_be_met, Some(CanBeMet::Unknown { .. })) => "grey",
-        None => match p.outcome {
+    // The replay's own colour and words for this ending.
+    let replay_state = if matches!(p.can_be_met, Some(CanBeMet::No { .. })) {
+        "red"
+    } else if matches!(p.can_be_met, Some(CanBeMet::Unknown { .. })) {
+        "grey"
+    } else {
+        match p.outcome {
             Outcome::Blocked => "red",
             Outcome::NothingRequired => "green",
             Outcome::MfaOnly | Outcome::DeviceOnly | Outcome::MfaPlusDevice => "yellow",
             Outcome::NotEvaluated { .. } => "grey",
-        },
-    };
-    let text = if let Some(Standing::CantTell { reason }) = &p.standing {
-        format!("can't tell: {reason}")
-    } else {
-        match (&p.outcome, &p.can_be_met) {
-            (_, Some(CanBeMet::No { .. })) => format!("blocked in effect: {}", e.text),
-            (_, Some(CanBeMet::Unknown { path })) => format!(
-                "can't tell: {}, but whether this sign-in can meet it depends on {path}, which \
-             the tool could not decide",
-                e.text
-            ),
-            (Outcome::Blocked, _) => "blocked".to_string(),
-            (Outcome::NothingRequired, _) => "signs in with nothing asked".to_string(),
-            (Outcome::MfaOnly, _) => "asked for MFA, then signs in".to_string(),
-            (Outcome::DeviceOnly, _) => "needs the device check, then signs in".to_string(),
-            (Outcome::MfaPlusDevice, _) => {
-                "asked for MFA and the device check, then signs in".into()
-            }
-            (
-                Outcome::NotEvaluated {
-                    policy_id,
-                    condition,
-                },
-                _,
-            ) => {
-                format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
-            }
         }
     };
-    // A can't-tell ending wears the undecided swatch, whatever outcome it would otherwise have.
-    let sw = if state == "grey" {
+    let replay_text = match (&p.outcome, &p.can_be_met) {
+        (_, Some(CanBeMet::No { .. })) => format!("blocked in effect: {}", e.text),
+        (_, Some(CanBeMet::Unknown { path })) => format!(
+            "can't tell: {}, but whether this sign-in can meet it depends on {path}, which \
+             the tool could not decide",
+            e.text
+        ),
+        (Outcome::Blocked, _) => "blocked".to_string(),
+        (Outcome::NothingRequired, _) => "signs in with nothing asked".to_string(),
+        (Outcome::MfaOnly, _) => "asked for MFA, then signs in".to_string(),
+        (Outcome::DeviceOnly, _) => "needs the device check, then signs in".to_string(),
+        (Outcome::MfaPlusDevice, _) => "asked for MFA and the device check, then signs in".into(),
+        (
+            Outcome::NotEvaluated {
+                policy_id,
+                condition,
+            },
+            _,
+        ) => {
+            format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
+        }
+    };
+    let replay_swatch = if replay_state == "grey" {
         swatch("notEvaluated")
     } else {
         swatch(e.key)
     };
-    (state, sw, text)
+    // The classifier's standing, when it has one, decides the colour, the swatch and the first
+    // word; the replay alone decides only where the classifier counts nothing (today's ending,
+    // or a with-on ending that passes). Where the standing and the replay's own colour differ,
+    // the sentence says what each source said.
+    match &p.standing {
+        Some(Standing::CantTell { reason }) => (
+            "grey",
+            swatch("notEvaluated"),
+            format!("can't tell: {reason}"),
+        ),
+        Some(Standing::Blocked) if replay_state == "red" => ("red", replay_swatch, replay_text),
+        Some(Standing::Blocked) => (
+            "red",
+            swatch("blocked"),
+            format!(
+                "blocked: the sign-in log says this sign-in would be blocked (the replay alone \
+                 says {replay_text})"
+            ),
+        ),
+        Some(Standing::Prompted) if replay_state == "yellow" => {
+            ("yellow", replay_swatch, replay_text)
+        }
+        Some(Standing::Prompted) => (
+            "yellow",
+            swatch("mfaOnly"),
+            format!(
+                "asked for more, then signs in: the sign-in log says so (the replay alone says \
+                 {replay_text})"
+            ),
+        ),
+        None => (replay_state, replay_swatch, replay_text),
+    }
 }
 
 fn state_rank(s: &str) -> u8 {

@@ -399,6 +399,32 @@ fn people_check(v: &People, r: &RehearsalReport, c: &CoverageReport) -> Result<(
                         "tile {title_start} is green with an undecided part"
                     ));
                 }
+                // The colour, the swatch and the first words of the sentence agree.
+                let first_word_ok = match side.state {
+                    "red" => side.text.starts_with("blocked"),
+                    "grey" => {
+                        side.text.starts_with("can't tell")
+                            || side.text.starts_with("not evaluated")
+                    }
+                    "yellow" => {
+                        side.text.starts_with("asked for")
+                            || side.text.starts_with("needs the device")
+                    }
+                    "green" => side.text.starts_with("signs in with nothing asked"),
+                    _ => false,
+                };
+                if !first_word_ok {
+                    return Err(format!(
+                        "tile {title_start} is {} but says {:?}",
+                        side.state, side.text
+                    ));
+                }
+                if side.state == "red" && !["blocked", "cannotBeMet"].contains(&side.key) {
+                    return Err(format!(
+                        "tile {title_start} is red but wears the {} colour",
+                        side.key
+                    ));
+                }
                 if side.state == "grey" && side.key != "notEvaluated" {
                     return Err(format!(
                         "tile {title_start} is grey but wears the {} colour",
@@ -1265,5 +1291,41 @@ fn mutant_before_after_reading_the_log_result_for_user_three_is_caught_by_class_
             "user.three@example.invalid in Example Mail: Fixes says blocked, People says prompted"
                 .into()
         )
+    );
+}
+
+/// Mutant (caught by a screenshot before this check existed): a blocked standing shown with the
+/// replay's can't-tell words and swatch.
+#[test]
+fn mutant_red_tile_with_the_replays_cant_tell_words_is_caught_by_people_check() {
+    let (c, r, _, _) = reports();
+    let mut v = people_view(&c, Some(&r));
+    people_check(&v, &r, &c).unwrap();
+    let tile = v
+        .persons
+        .iter_mut()
+        .find(|p| p.user_name == "user.two@example.invalid")
+        .unwrap()
+        .tiles
+        .iter_mut()
+        .find(|t| t.title.starts_with("Windows 11"))
+        .unwrap();
+    assert_eq!(tile.with_on.state, "red");
+    assert!(
+        tile.with_on
+            .text
+            .starts_with("blocked: the sign-in log says"),
+        "{}",
+        tile.with_on.text
+    );
+    tile.with_on.text =
+        "can't tell: MFA plus device, but whether this sign-in can meet it depends on case.browser"
+            .into();
+    // The equality with the library's own ending catches it first; the first-word guard is
+    // what would catch the library itself printing the wrong words.
+    let err = people_check(&v, &r, &c).unwrap_err();
+    assert!(
+        err.contains("is not the library's") || err.contains("is red but says"),
+        "{err}"
     );
 }
