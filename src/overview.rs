@@ -1565,7 +1565,13 @@ fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, S
             format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
         }
     };
-    (state, swatch(e.key), text)
+    // A can't-tell ending wears the undecided swatch, whatever outcome it would otherwise have.
+    let sw = if state == "grey" {
+        swatch("notEvaluated")
+    } else {
+        swatch(e.key)
+    };
+    (state, sw, text)
 }
 
 fn state_rank(s: &str) -> u8 {

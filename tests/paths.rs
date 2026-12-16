@@ -381,6 +381,12 @@ fn people_check(v: &People, r: &RehearsalReport, c: &CoverageReport) -> Result<(
                         "tile {title_start} is green with an undecided part"
                     ));
                 }
+                if side.state == "grey" && side.key != "notEvaluated" {
+                    return Err(format!(
+                        "tile {title_start} is grey but wears the {} colour",
+                        side.key
+                    ));
+                }
                 if parts.iter().all(undecided) && side.state != "grey" {
                     return Err(format!(
                         "tile {title_start} is {} for a can't-tell path",
