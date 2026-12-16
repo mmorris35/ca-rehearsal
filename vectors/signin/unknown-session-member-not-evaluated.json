@@ -77,9 +77,18 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000038",
-        "condition": "sessionControls.fooSession"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "sessionControls.fooSession",
+            "policyId": "00000000-0000-0000-0000-000000000038",
+            "would": {
+              "kind": "require",
+              "requirement": "mfaOnly"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     }
   }

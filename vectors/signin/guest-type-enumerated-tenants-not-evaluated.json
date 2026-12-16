@@ -79,9 +79,18 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000020",
-        "condition": "conditions.users.includeGuestsOrExternalUsers"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "conditions.users.includeGuestsOrExternalUsers",
+            "policyId": "00000000-0000-0000-0000-000000000020",
+            "would": {
+              "kind": "require",
+              "requirement": "mfaOnly"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     }
   }

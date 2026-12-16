@@ -6,6 +6,7 @@
 //! line, so a file is never half read.
 
 use crate::coverage::NamedLocation;
+use crate::policy::{Policy, PolicyState};
 use crate::signin::{BrowserFamily, DeviceState, SignInCase};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -299,6 +300,8 @@ pub struct TooManyCases {
     pub named_locations: usize,
     /// Cases per named location (and for the outside set).
     pub per_location: usize,
+    /// Excluded applications each all-application case is split by (see [`split_all_applications`]).
+    pub excluded_apps: usize,
 }
 
 impl fmt::Display for TooManyCases {
@@ -309,7 +312,17 @@ impl fmt::Display for TooManyCases {
              the same for the set outside every named location, plus the compliant network \
              cases), more than the cap of {}",
             self.cases, self.per_location, self.named_locations, self.max
-        )
+        )?;
+        if self.excluded_apps > 0 {
+            write!(
+                f,
+                "; each all-application case is split into {} (an application no policy names, \
+                 plus {} excluded applications)",
+                self.excluded_apps + 1,
+                self.excluded_apps
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -413,6 +426,7 @@ pub fn tenant_cases(
             max,
             named_locations: sorted.len(),
             per_location: dims.len(),
+            excluded_apps: 0,
         });
     }
     let mut out = Vec::with_capacity(total);
@@ -438,6 +452,78 @@ pub fn tenant_cases(
     }
     out.extend(kept);
     Ok(out)
+}
+
+/// The application of a case that stands for "an application no policy names": it is in no policy's
+/// include or exclude list and in no suite, so a policy for all applications applies to it whatever
+/// it excludes. Built by [`split_all_applications`]; never a real application id.
+pub const OTHER_APPLICATION: &str = "anyOtherApplication";
+
+/// Every application id or suite named in an evaluated policy's excludeApplications (enabled,
+/// report-only, or of unknown state; disabled policies are not evaluated), sorted and distinct.
+pub fn excluded_applications(policies: &[Policy]) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for p in policies
+        .iter()
+        .filter(|p| p.state_kind() != PolicyState::Disabled)
+    {
+        if let Some(a) = &p.conditions.applications {
+            out.extend(a.exclude_applications.iter().flatten().cloned());
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Each case for "All" applications becomes one case for an application no policy names
+/// ([`OTHER_APPLICATION`]) and one case per excluded application (from the tenant's own policies,
+/// see [`excluded_applications`]; nothing invented). "All" asks "is every application covered?",
+/// which a policy that excludes one application answers no for every sign-in; the split asks
+/// what a sign-in to each kind of application meets. Other cases are kept as written. Refused
+/// past `max`, naming the counts.
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | conditionalAccessApplications properties includeApplications excludeApplications includeUserActions includeAuthenticationContextClassReferences applicationFilter | includeApplications applies unless the appId is explicitly excluded in excludeApplications
+pub fn split_all_applications(
+    cases: Vec<CaseSpec>,
+    excluded: &[String],
+    max: usize,
+) -> Result<Vec<CaseSpec>, TooManyCases> {
+    let all = cases.iter().filter(|c| c.application == "All").count();
+    let total = cases.len() + all * excluded.len();
+    if total > max {
+        return Err(TooManyCases {
+            cases: total,
+            max,
+            named_locations: 0,
+            per_location: all,
+            excluded_apps: excluded.len(),
+        });
+    }
+    let mut out = Vec::with_capacity(total);
+    for c in cases {
+        if c.application != "All" {
+            out.push(c);
+            continue;
+        }
+        for app in std::iter::once(OTHER_APPLICATION).chain(excluded.iter().map(String::as_str)) {
+            let mut s = c.clone();
+            s.id = with_application(&c.id, app);
+            s.application = app.to_string();
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+/// The case id with its application segment ("All") replaced, or `/app=<app>` appended when the
+/// id names no "All" segment.
+fn with_application(id: &str, app: &str) -> String {
+    let mut parts: Vec<&str> = id.split('/').collect();
+    match parts.iter().position(|p| *p == "All") {
+        Some(i) => {
+            parts[i] = app;
+            parts.join("/")
+        }
+        None => format!("{id}/app={app}"),
+    }
 }
 
 impl CaseSpec {
@@ -588,6 +674,54 @@ mod tests {
         let cases = tenant_cases(&default_cases(), &[], false, 10_000).unwrap();
         assert_eq!(cases.len(), 37);
         assert!(cases.iter().all(|c| c.sign_in_case().location_kind_only));
+    }
+
+    #[test]
+    fn all_application_cases_split_into_any_other_app_and_each_excluded_app() {
+        let x = "00000000-0000-4000-8000-0000000000e1".to_string();
+        let base = tenant_cases(&default_cases(), &[], true, 10_000).unwrap();
+        let all = base.iter().filter(|c| c.application == "All").count();
+        assert!(all > 0);
+        let split =
+            split_all_applications(base.clone(), &[x.clone(), "Office365".into()], 10_000).unwrap();
+        assert_eq!(split.len(), base.len() + all * 2);
+        assert!(split.iter().all(|c| c.application != "All"));
+        assert_eq!(
+            split
+                .iter()
+                .filter(|c| c.application == OTHER_APPLICATION)
+                .count(),
+            all
+        );
+        assert_eq!(split.iter().filter(|c| c.application == x).count(), all);
+        let ids: BTreeSet<_> = split.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.len(), split.len(), "ids stay distinct");
+        // No exclusion anywhere: one "any other application" case per All case, nothing added.
+        assert_eq!(
+            split_all_applications(base.clone(), &[], 10_000)
+                .unwrap()
+                .len(),
+            base.len()
+        );
+        // The cap counts the split.
+        let err = split_all_applications(base.clone(), &[x], base.len() + all - 1).unwrap_err();
+        assert_eq!((err.cases, err.excluded_apps), (base.len() + all, 1));
+        assert!(err.to_string().contains("split into 2"));
+    }
+
+    #[test]
+    fn excluded_applications_come_from_evaluated_policies_only() {
+        let p = |state: &str, ex: &[&str]| -> Policy {
+            serde_json::from_value(serde_json::json!({"id": "p", "state": state,
+                "conditions": {"applications": {"includeApplications": ["All"], "excludeApplications": ex}}}))
+            .unwrap()
+        };
+        let got = excluded_applications(&[
+            p("enabled", &["b", "a"]),
+            p("enabledForReportingButNotEnforced", &["c", "a"]),
+            p("disabled", &["z"]),
+        ]);
+        assert_eq!(got, vec!["a", "b", "c"]);
     }
 
     #[test]

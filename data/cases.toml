@@ -8,7 +8,9 @@
 #   client       browser | mobileAppsAndDesktopClients | exchangeActiveSync | other
 #                (exchangeActiveSync and other are the two legacy authentication client kinds)
 #   network      compliantNetwork | trustedNamedLocation | other
-#   application  All (every application) or an application (client) id
+#   application  All (every application) or an application (client) id. The command line splits an All case
+#                into an application no policy names plus one case per application a policy excludes
+#                (split_all_applications), so a policy that excludes one application still decides the rest.
 #   location     optional: a named location id the sign-in comes from
 #   browser      optional: microsoft | listedOther | unlisted (see BrowserFamily)
 #

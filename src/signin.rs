@@ -370,10 +370,12 @@ impl EvaluateOptions {
 }
 
 impl Outcome {
-    /// The member path of a NotEvaluated outcome, the key a report groups by.
+    /// The member path of a NotEvaluated outcome (or, for a partly decided one, of the first policy
+    /// that may also apply), the key a report groups by.
     pub fn condition_path(&self) -> Option<&str> {
         match self {
             Outcome::NotEvaluated { condition, .. } => Some(condition.as_str()),
+            Outcome::Partly { also_if, .. } => also_if.first().map(|a| a.condition.as_str()),
             _ => None,
         }
     }
@@ -1263,18 +1265,9 @@ pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> 
     if undecided.is_empty() {
         return decided(&grants, case);
     }
-    if grants.is_empty() {
-        // Nothing decided applies: the first undecided policy (results come sorted by id) names it.
-        let first = undecided.swap_remove(0).0;
-        return (
-            Outcome::NotEvaluated {
-                policy_id: first.policy_id,
-                condition: first.condition,
-            },
-            None,
-            None,
-        );
-    }
+    // Even when no decided policy applies, the decided part is known (nothing required), and the
+    // undecided policies are named on top of it: "nothing required; also X if ..." (counted only
+    // as partly can't tell, never as nothing required).
     let combined = decided(&grants, case);
     if matches!(combined.0, Outcome::NotEvaluated { .. } | Outcome::Blocked) {
         return (combined.0, None, None);
@@ -1744,6 +1737,18 @@ mod tests {
         }
     }
 
+    /// Design delta v1 D2: only an undecided policy applies, so nothing is required unless it does.
+    fn only_undecided(id: &str, condition: &str, would: Would) -> Outcome {
+        Outcome::Partly {
+            decided: Box::new(Outcome::NothingRequired),
+            also_if: vec![AlsoIf {
+                policy_id: id.into(),
+                condition: condition.into(),
+                would,
+            }],
+        }
+    }
+
     fn outcome(policies: &[Policy], c: &SignInCase) -> Outcome {
         evaluate(
             policies,
@@ -1804,10 +1809,7 @@ mod tests {
         let p = [policy("p1", "enabled", all(json!({})), t)];
         assert_eq!(
             outcome(&p, &case(DeviceState::Compliant)),
-            Outcome::NotEvaluated {
-                policy_id: "p1".into(),
-                condition: "grantControls.termsOfUse".into()
-            }
+            only_undecided("p1", "grantControls.termsOfUse", Would::NotKnown)
         );
         let a = [policy(
             "p1",
@@ -1817,10 +1819,7 @@ mod tests {
         )];
         assert_eq!(
             outcome(&a, &case(DeviceState::Compliant)),
-            Outcome::NotEvaluated {
-                policy_id: "p1".into(),
-                condition: "grantControls.builtInControls".into()
-            }
+            only_undecided("p1", "grantControls.builtInControls", Would::NotKnown)
         );
     }
 
@@ -2037,10 +2036,7 @@ mod tests {
         let mut c = case(DeviceState::Unmanaged);
         assert_eq!(
             outcome(std::slice::from_ref(&p), &c),
-            Outcome::NotEvaluated {
-                policy_id: "p1".into(),
-                condition: "conditions.locations.excludeLocations".into()
-            }
+            only_undecided("p1", "conditions.locations.excludeLocations", Would::Block)
         );
         c.compliant_network = Some(true);
         assert_eq!(
@@ -2134,7 +2130,8 @@ mod tests {
         assert_ne!(paths[0], paths[1]);
         // The outcome names the first policy by id, with the same path as its trace.
         assert_eq!(e.outcome.condition_path(), paths[0]);
-        assert_eq!(e.can_be_met, None);
+        // Only undecided policies: the decided part is "nothing required", which the case meets.
+        assert_eq!(e.can_be_met, Some(CanBeMet::Yes));
     }
 
     #[test]
@@ -2568,10 +2565,13 @@ mod tests {
         c.location_kind_only = true;
         assert_eq!(
             outcome(&p, &c),
-            Outcome::NotEvaluated {
-                policy_id: "p1".into(),
-                condition: "conditions.locations.excludeLocations".into()
-            }
+            only_undecided(
+                "p1",
+                "conditions.locations.excludeLocations",
+                Would::Require {
+                    requirement: Box::new(Outcome::MfaOnly)
+                }
+            )
         );
         // The case names the id: decided.
         c.location = Some(NAMED.into());
@@ -2671,15 +2671,29 @@ mod tests {
     }
 
     #[test]
-    fn combine_only_undecided_stays_not_evaluated_and_a_no_control_policy_adds_nothing() {
+    fn combine_only_undecided_is_nothing_required_plus_what_may_apply_and_a_no_control_policy_adds_nothing(
+    ) {
+        // Design delta v1 D2: no decided policy applies (for example an excluded account), so the
+        // decided part is "nothing required", and every undecided policy is named on top of it.
         let c = case(DeviceState::Unmanaged);
         let loc = undecided(LOC, Some(vec![Control::Block]));
         let risk = undecided(RISK, None);
         assert_eq!(
             combine_results(&[("a", &loc), ("b", &risk)], &c).0,
-            Outcome::NotEvaluated {
-                policy_id: "a".into(),
-                condition: LOC.into(),
+            Outcome::Partly {
+                decided: Box::new(Outcome::NothingRequired),
+                also_if: vec![
+                    AlsoIf {
+                        policy_id: "a".into(),
+                        condition: LOC.into(),
+                        would: Would::Block,
+                    },
+                    AlsoIf {
+                        policy_id: "b".into(),
+                        condition: RISK.into(),
+                        would: Would::NotKnown,
+                    },
+                ],
             }
         );
         // An undecided policy that demands no control can't change anything.
@@ -2705,5 +2719,31 @@ mod tests {
                 }],
             }
         );
+    }
+
+    // Design delta v1 D1: an MFA policy for all applications that excludes one application applies
+    // to a sign-in to an application no policy names, and not to the excluded one.
+    #[test]
+    fn all_apps_with_one_exclusion_applies_to_any_other_app_not_the_excluded_one() {
+        const X: &str = "00000000-0000-0000-0000-0000000000e1";
+        let p = policy(
+            "p",
+            "enabled",
+            all(
+                json!({"applications": {"includeApplications": ["All"], "excludeApplications": [X]}}),
+            ),
+            grant("OR", &["mfa"]),
+        );
+        let mut c = case(DeviceState::Unmanaged);
+        c.application = crate::cases::OTHER_APPLICATION.into();
+        assert_eq!(outcome(std::slice::from_ref(&p), &c), Outcome::MfaOnly);
+        c.application = X.into();
+        assert_eq!(
+            outcome(std::slice::from_ref(&p), &c),
+            Outcome::NothingRequired
+        );
+        // The question "All" asks (is every application covered?) still answers no.
+        c.application = "All".into();
+        assert_eq!(outcome(&[p], &c), Outcome::NothingRequired);
     }
 }

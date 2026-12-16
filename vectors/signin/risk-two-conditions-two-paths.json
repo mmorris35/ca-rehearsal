@@ -131,9 +131,26 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000120",
-        "condition": "conditions.signInRiskLevels"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "conditions.signInRiskLevels",
+            "policyId": "00000000-0000-0000-0000-000000000120",
+            "would": {
+              "kind": "require",
+              "requirement": "mfaOnly"
+            }
+          },
+          {
+            "condition": "conditions.userRiskLevels",
+            "policyId": "00000000-0000-0000-0000-000000000121",
+            "would": {
+              "kind": "require",
+              "requirement": "mfaOnly"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     },
     "policies": {
@@ -164,6 +181,6 @@
         }
       }
     },
-    "canBeMet": null
+    "canBeMet": "yes"
   }
 }

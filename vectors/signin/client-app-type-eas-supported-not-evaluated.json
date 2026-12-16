@@ -73,9 +73,17 @@
   },
   "expected": {
     "outcome": {
-      "notEvaluated": {
-        "policyId": "00000000-0000-0000-0000-000000000034",
-        "condition": "conditions.clientAppTypes"
+      "partly": {
+        "alsoIf": [
+          {
+            "condition": "conditions.clientAppTypes",
+            "policyId": "00000000-0000-0000-0000-000000000034",
+            "would": {
+              "kind": "block"
+            }
+          }
+        ],
+        "decided": "nothingRequired"
       }
     }
   }

@@ -818,7 +818,7 @@ fn people_tiles_equal_the_library_outcomes_unknown_is_grey_and_no_sign_ins_is_ne
         .unwrap()
         .tiles[0];
     assert_eq!(tile.today.state, "grey");
-    assert!(tile.today.text.starts_with("can't tell: depends on policy 00000000-0000-4000-8000-0000000000f77, policy 00000000-0000-4000-8000-0000000000f77 is in the sign-in log but was not read"), "{}", tile.today.text);
+    assert!(tile.today.text.starts_with("can't tell: nothing required; also a requirement the tool can't read if policy 00000000-0000-4000-8000-0000000000f77 applies (can't tell: policy 00000000-0000-4000-8000-0000000000f77 is in the sign-in log but was not read)"), "{}", tile.today.text);
     people_check(&v2, &r2, &c).unwrap();
 }
 

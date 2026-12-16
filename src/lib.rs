@@ -35,7 +35,10 @@ pub mod sha256;
 pub mod signin;
 pub mod strength;
 
-pub use cases::{default_cases, parse_cases, tenant_cases, CaseSpec, NetworkKind, TooManyCases};
+pub use cases::{
+    default_cases, excluded_applications, parse_cases, split_all_applications, tenant_cases,
+    CaseSpec, NetworkKind, TooManyCases, OTHER_APPLICATION,
+};
 pub use coverage::{coverage, CoverageReport, TenantSnapshot};
 
 pub use causes::{default_causes, parse_causes, Cause, CausesError, OutcomeKind};
