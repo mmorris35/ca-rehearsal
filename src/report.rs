@@ -415,7 +415,18 @@ body{background:#ffffff}\
 .board .pname{font-weight:bold;fill:#1b1b1b}.board .preason{fill:#444;font-size:12px}\
 .board .ehead{font-size:12px;fill:#444}.board .etext{font-weight:bold;fill:#ffffff}.board .esub{font-weight:normal;font-size:12px}\
 .board .differs{font-weight:bold;fill:#9b1c1c}.pick-row label{margin-right:1em}\
-#p-caption{font-weight:bold;margin:0.4em 0 0}";
+#p-caption{font-weight:bold;margin:0.4em 0 0}\
+.tabs{display:flex;flex-wrap:wrap;gap:0.3em;border-bottom:2px solid #c8c8c8;margin:0.5em 0 1em}\
+.tabs [role=tab]{font:inherit;font-size:1.05em;padding:0.5em 1.1em;border:1px solid #c8c8c8;border-bottom:none;border-radius:6px 6px 0 0;background:#f0f0f0;color:#1b1b1b;cursor:pointer;margin-bottom:-2px}\
+.tabs [role=tab][aria-selected=true]{background:#ffffff;font-weight:bold;border-bottom:2px solid #ffffff}\
+.tabs [role=tab]:focus-visible{outline:3px solid #1b1b1b;outline-offset:-3px}\
+.panel-title{margin:0.2em 0 0.4em}\
+ol.fixes{padding-left:1.4em}.fixitem{border-left:6px solid #b3001b;padding:0.5em 1em;margin:0.8em 0;background:#fafafa;border-radius:0 6px 6px 0}\
+.fixitem.intended{border-left-color:#1b6e3a}.fixitem.needs-a-look{border-left-color:#6b6b6b}\
+.fixitem h4{margin:0 0 0.3em;font-size:1.1em}.fixitem p.why{margin:0.2em 0;color:#444}\
+.fixitem ul.who{margin:0.4em 0 0;padding-left:1.2em}\
+.badge{display:inline-block;font-size:0.8em;font-weight:600;padding:0 0.5em;border-radius:999px;border:1px solid currentColor;margin-left:0.5em;vertical-align:middle}\
+tr.else td{color:#444}";
 
 /// The one inline style: the fixed rules, then one class per outcome and verdict swatch
 /// (`.oc-<key>`: the fill and the text colour on it), written from the library's palette.
@@ -515,6 +526,42 @@ const SCRIPT: &str = r##"(function () {
       dl.appendChild(el("dd", values[i]));
     });
     return dl;
+  }
+
+  // ---- The tabs: one panel shown, the rest hidden. Which panels exist and what they hold was
+  // written by the library; this only toggles the hidden attribute and moves the selection.
+  var selectPanel = function () {};
+  var tablist = document.querySelector("[role=tablist]");
+  if (tablist) {
+    var tabs = Array.prototype.slice.call(tablist.querySelectorAll("[role=tab]"));
+    var selectTab = function (tab, focus) {
+      tabs.forEach(function (t) {
+        var on = t === tab, p = byId(t.getAttribute("aria-controls"));
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        if (p) { p.hidden = !on; }
+      });
+      if (focus) { tab.focus(); }
+    };
+    tabs.forEach(function (t, i) {
+      t.addEventListener("click", function () { selectTab(t, false); });
+      t.addEventListener("keydown", function (e) {
+        var n = tabs.length, j;
+        if (e.key === "ArrowRight") { j = (i + 1) % n; }
+        else if (e.key === "ArrowLeft") { j = (i + n - 1) % n; }
+        else if (e.key === "Home") { j = 0; }
+        else if (e.key === "End") { j = n - 1; }
+        else { return; }
+        e.preventDefault();
+        selectTab(tabs[j], true);
+      });
+    });
+    selectPanel = function (panelId) {
+      tabs.forEach(function (t) { if (t.getAttribute("aria-controls") === panelId) { selectTab(t, false); } });
+    };
+    var initial = tabs.filter(function (t) { return t.getAttribute("aria-selected") === "true"; })[0] || tabs[0];
+    tablist.classList.remove("hide");
+    selectTab(initial, false);
   }
 
   // ---- The groups: the static rows the library wrote, filtered, sorted and expanded in place.
@@ -669,6 +716,8 @@ const SCRIPT: &str = r##"(function () {
       pUser.value = td.getAttribute("data-user");
       fillCases(td.getAttribute("data-case") + "|at rest");
       showBoard();
+      var panel = byId("ov-pachinko").parentNode;
+      if (panel && panel.id) { selectPanel(panel.id); }
       byId("ov-pachinko").scrollIntoView();
     };
     Array.prototype.slice.call(document.querySelectorAll("#heatmap td.oc")).forEach(function (td) {
@@ -965,7 +1014,37 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str("<title>Pachinko \u{2014} CA Rehearsal</title>\n");
     s.push_str(&format!("<style>{style}</style>\n</head>\n<body>\n"));
     let ov = overview::overview(report, rehearsal);
-    s.push_str(&overview_html(&ov, report));
+    let parts = overview_parts(&ov, report);
+    s.push_str("<h1>Pachinko \u{2014} CA Rehearsal</h1>\n");
+    s.push_str(&tab_bar());
+    // (1) Fixes, the default tab.
+    s.push_str(&panel_open(TABS[0]));
+    s.push_str(&fixes_html(&overview::fixes_view(report, rehearsal)));
+    s.push_str("</section>\n");
+    // (2) and (3): placeholders until the next build step fills them.
+    s.push_str(&panel_open(TABS[1]));
+    s.push_str(
+        "<p>Coming next: one row per sign-in path people actually used, with what happens today \
+         and what would happen with the report-only policies turned on.</p>\n</section>\n",
+    );
+    s.push_str(&panel_open(TABS[2]));
+    s.push_str(
+        "<p>Coming next: pick one person and see every way they sign in, today and with the \
+         report-only policies turned on.</p>\n</section>\n",
+    );
+    // (4) Policies.
+    s.push_str(&panel_open(TABS[3]));
+    s.push_str(&policies_html(rehearsal));
+    s.push_str("</section>\n");
+    // (5) Pachinko: today's boards and pickers, unchanged.
+    s.push_str(&panel_open(TABS[4]));
+    s.push_str(&parts.pachinko);
+    s.push_str("</section>\n");
+    // (6) Details: today's headline card, person cards, heatmap and every table, unchanged.
+    s.push_str(&panel_open(TABS[5]));
+    s.push_str(&parts.headline);
+    s.push_str(&parts.users);
+    s.push_str(&parts.heatmap);
     if let Some(r) = rehearsal {
         s.push_str(&rehearsal_html_section(r));
     }
@@ -1154,6 +1233,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
          <th>state</th><th>at rest</th><th>activated</th>\
          </tr></thead>\n<tbody id=\"matrix-body\"></tbody>\n</table>\n",
     );
+    s.push_str("</section>\n");
     // The data: report.json as the command line writes it, and the coverage view, each in a
     // non-executable JSON script element, escaped so no value can close the element.
     if let Some(r) = rehearsal {
@@ -1170,6 +1250,165 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str("</script>\n<script>");
     s.push_str(SCRIPT);
     s.push_str("</script>\n</body>\n</html>\n");
+    s
+}
+
+/// The tabs, in order: (id, label). The first is selected on load.
+pub const TABS: [(&str, &str); 6] = [
+    ("fixes", "Fixes"),
+    ("before-after", "Before / After"),
+    ("people", "People"),
+    ("policies", "Policies"),
+    ("pachinko", "Pachinko"),
+    ("details", "Details"),
+];
+
+/// The tab bar. It starts hidden (`hide`): with scripts off every panel is on the page in order
+/// under its own heading, so there is nothing to switch. The script shows the bar.
+fn tab_bar() -> String {
+    let mut s = String::from("<div class=\"tabs hide\" role=\"tablist\" aria-label=\"Report tabs\">");
+    for (i, (id, label)) in TABS.iter().enumerate() {
+        s.push_str(&format!(
+            "<button type=\"button\" role=\"tab\" id=\"tab-{id}\" aria-controls=\"panel-{id}\" \
+             aria-selected=\"{}\" tabindex=\"{}\">{label}</button>",
+            if i == 0 { "true" } else { "false" },
+            if i == 0 { "0" } else { "-1" }
+        ));
+    }
+    s.push_str("</div>\n");
+    s
+}
+
+/// A panel's opening: the section and its plain heading. The caller closes it.
+fn panel_open((id, label): (&str, &str)) -> String {
+    format!(
+        "<section class=\"panel\" id=\"panel-{id}\" role=\"tabpanel\" aria-labelledby=\"tab-{id}\" \
+         tabindex=\"0\">\n<h2 class=\"panel-title\">{label}</h2>\n"
+    )
+}
+
+/// The Fixes tab: the verdict, the fix list, who is affected, and what could not be read.
+/// Static HTML from the library's view; every tenant string is escaped.
+pub fn fixes_html(v: &overview::FixesView) -> String {
+    let mut s = format!(
+        "<section class=\"ov\" id=\"fx-verdict\"><p><span class=\"big oc-{}\">{} {}</span></p>\n",
+        v.verdict_key,
+        html_escape(v.symbol),
+        html_escape(&v.verdict)
+    );
+    for n in &v.notes {
+        s.push_str(&format!("<p>{}</p>\n", html_escape(n)));
+    }
+    if !v.not_read.is_empty() {
+        s.push_str(&format!(
+            "<p class=\"lead\" id=\"fx-notread\">{}</p>\n",
+            html_escape(&v.not_read)
+        ));
+    }
+    s.push_str("</section>\n");
+    if !v.items.is_empty() {
+        s.push_str(
+            "<section class=\"ov\" id=\"fx-list\"><h3>To do before you turn these on</h3>\n\
+             <p class=\"lead\">Each fix once, with everyone it unblocks. Fixes first, then what \
+             needs a look, then the blocks you intended.</p>\n<ol class=\"fixes\">\n",
+        );
+        for it in &v.items {
+            s.push_str(&format!(
+                "<li class=\"fixitem {}\"><h4>{}<span class=\"badge\">{}</span></h4>\n\
+                 <p class=\"why\">Why: {}</p>\n<p class=\"why\">Policy: {}</p>\n<ul class=\"who\">\n",
+                it.kind,
+                html_escape(&it.title),
+                html_escape(&it.badge),
+                html_escape(&it.why),
+                html_escape(&it.policy_name)
+            ));
+            for p in &it.people {
+                s.push_str(&format!(
+                    "<li><strong>{}</strong>: {}</li>\n",
+                    html_escape(&p.user_name),
+                    html_escape(&p.text)
+                ));
+            }
+            s.push_str("</ul></li>\n");
+        }
+        s.push_str("</ol></section>\n");
+    }
+    if !v.who.is_empty() || !v.everyone_else.is_empty() {
+        s.push_str(
+            "<section class=\"ov\" id=\"fx-who\"><h3>Who is affected</h3>\n<table>\n<thead>",
+        );
+        s.push_str(&table_row(
+            &[
+                "Person".into(),
+                "Sign-ins counted".into(),
+                "Would be blocked".into(),
+                "Would be asked for MFA".into(),
+                "Items above".into(),
+            ],
+            true,
+        ));
+        s.push_str("</thead>\n<tbody>\n");
+        for w in &v.who {
+            s.push_str(&table_row(
+                &[
+                    w.user_name.clone(),
+                    w.sign_ins.to_string(),
+                    w.would_block.to_string(),
+                    w.would_challenge.to_string(),
+                    w.items_text.clone(),
+                ],
+                false,
+            ));
+        }
+        if !v.everyone_else.is_empty() {
+            s.push_str(&format!(
+                "<tr class=\"else\"><td colspan=\"5\">{}</td></tr>\n",
+                html_escape(&v.everyone_else)
+            ));
+        }
+        s.push_str("</tbody></table>\n</section>\n");
+    }
+    s
+}
+
+/// The Policies tab: one row per report-only policy, what turning it on alone would hit. No
+/// toggles, no combinations, no total row.
+pub fn policies_html(rehearsal: Option<&RehearsalReport>) -> String {
+    let Some(r) = rehearsal else {
+        return "<p>This report was built without sign-ins, so there is nothing to show here.</p>\n"
+            .to_string();
+    };
+    let rows = overview::policy_rows(r);
+    let mut s = format!(
+        "<p class=\"lead\">{} in report-only mode. Each row is that one policy turned on \
+         by itself; a person hit by two policies appears in both rows, and the rows are never \
+         added up.</p>\n<table id=\"pol-table\">\n<thead>",
+        html_escape(&overview::plural(rows.len(), "policy is", "policies are"))
+    );
+    s.push_str(&table_row(
+        &[
+            "Policy".into(),
+            "Turning it on alone would hit".into(),
+            "Of which intended".into(),
+            "Of which need a fix first".into(),
+            "Of which need a look".into(),
+        ],
+        true,
+    ));
+    s.push_str("</thead>\n<tbody>\n");
+    for row in &rows {
+        s.push_str(&table_row(
+            &[
+                row.policy_name.clone(),
+                row.hit_text.clone(),
+                row.intended.to_string(),
+                row.fix_first.to_string(),
+                row.needs_a_look.to_string(),
+            ],
+            false,
+        ));
+    }
+    s.push_str("</tbody></table>\n");
     s
 }
 
@@ -1558,7 +1797,24 @@ pub fn board_svg(b: &Board) -> String {
 /// value as the library wrote it. The boards are all pre-rendered; the first (worst) is shown
 /// and the script only swaps which one is visible.
 pub fn overview_html(ov: &Overview, report: &CoverageReport) -> String {
-    let mut s = String::from("<h1>Overview</h1>\n");
+    let p = overview_parts(ov, report);
+    format!(
+        "<h1>Overview</h1>\n{}{}{}{}",
+        p.headline, p.users, p.heatmap, p.pachinko
+    )
+}
+
+/// The four overview sections, each a complete `<section class="ov">` element, so the page can
+/// place them on different tabs.
+pub struct OverviewParts {
+    pub headline: String,
+    pub users: String,
+    pub heatmap: String,
+    pub pachinko: String,
+}
+
+pub fn overview_parts(ov: &Overview, report: &CoverageReport) -> OverviewParts {
+    let mut s = String::new();
     // (1) The headline card.
     let h = &ov.headline;
     s.push_str(&format!(
@@ -1572,6 +1828,7 @@ pub fn overview_html(ov: &Overview, report: &CoverageReport) -> String {
         s.push_str(&format!("<p>{}</p>\n", html_escape(line)));
     }
     s.push_str("</section>\n");
+    let headline = std::mem::take(&mut s);
     // (2) Who would be blocked, and how to fix it.
     s.push_str(
         "<section class=\"ov\" id=\"ov-users\"><h2>Who would be blocked, and how to fix it</h2>\n",
@@ -1618,6 +1875,7 @@ pub fn overview_html(ov: &Overview, report: &CoverageReport) -> String {
         s.push_str("</div>\n");
     }
     s.push_str("</section>\n");
+    let users = std::mem::take(&mut s);
     // (3) The heatmap.
     let hm = &ov.heatmap;
     s.push_str(
@@ -1657,6 +1915,7 @@ pub fn overview_html(ov: &Overview, report: &CoverageReport) -> String {
         s.push_str("</tr>\n");
     }
     s.push_str("</tbody></table>\n</section>\n");
+    let heatmap = std::mem::take(&mut s);
     // (4) The Pachinko boards.
     let p = &ov.pachinko;
     s.push_str(
@@ -1731,7 +1990,12 @@ pub fn overview_html(ov: &Overview, report: &CoverageReport) -> String {
         ));
     }
     s.push_str("</div>\n</section>\n");
-    s
+    OverviewParts {
+        headline,
+        users,
+        heatmap,
+        pachinko: s,
+    }
 }
 
 #[cfg(test)]

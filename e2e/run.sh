@@ -13,6 +13,8 @@ cargo run -q -- replay tests/fixtures/replay-snapshot --out "$out/replay" >/dev/
 cd e2e
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/.browsers"
 export E2E_TALLY="$out/tally"
+# E2E_SHOTS=<dir>: write one screenshot per tab at 1280 px (the rehearsal fixture page only).
+if [ -n "${E2E_SHOTS:-}" ]; then mkdir -p "$E2E_SHOTS"; export E2E_SHOTS="$(cd "$E2E_SHOTS" && pwd)"; fi
 npm install --no-audit --no-fund --silent
 npx --no-install playwright install chromium >/dev/null
 for page in rehearsal replay; do

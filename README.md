@@ -233,7 +233,30 @@ the page's script filters, sorts and expands those rows and never derives a valu
 Content-Security-Policy pins the one inline script and the one inline style by hash. With
 scripts off, the static tables still render, and the CSV files hold every row.
 
-The page opens with an **overview** meant to be read in a minute, above the tables:
+The page is six tabs. With scripts off there are no tabs: every section is on the page in
+order under its own heading. The keyboard works on the tab bar (arrow keys, Home, End).
+
+- **Fixes** (opens first): one sentence says how many people would lose access when the
+  report-only policies are turned on, and how many things to do first. Under it, the to-do
+  list: each fix once, with why it is needed, which policy it belongs to, and every person,
+  app and device it unblocks. Patterns the tool cannot explain are "needs a look" items; blocks
+  that are the point of the policy come last as "intended". Then **Who is affected**, each
+  person once with their item numbers, and a last row for everyone else. The sentence under the
+  verdict says which sign-in fields could not be read.
+- **Before / After**: coming next. It will show every sign-in path people actually used, with
+  what happens today and what would happen with the report-only policies turned on.
+- **People**: coming next. It will show one person at a time: every way they sign in, today
+  and with the report-only policies on.
+- **Policies**: one row per report-only policy, as if that one policy alone were turned on:
+  how many sign-ins it would block or send to MFA and how many people, and of those how many
+  are intended, need a fix first, or need a look. A person hit by two policies is in both
+  rows; the rows are never added up. There are no switches and no combinations.
+- **Pachinko**: pick an account and a case; the sign-in drops down a rail through one peg per
+  policy and lands in two endings, today's and with the report-only policies on. Unchanged.
+- **Details**: everything the page showed before the tabs, unchanged: the headline card, the
+  per-account cards, the coverage heatmap, and every table below.
+
+The Details tab opens with an **overview** meant to be read in a minute, above the tables:
 
 - **Ready to enforce?** One large yes, no or not decided, then the counts as sentences: how
   many days of sign-ins there are against the minimum, how many groups have no single cause,
@@ -269,9 +292,11 @@ Below the overview, the tables:
   user and policy fields and by cell state.
 
 `e2e/run.sh` opens both fixture reports headless from `file://` (Playwright and Chromium
-installed inside `e2e/`), scripts on and off, and compares every visible count to the embedded
-data; `tests/report_ui.rs` checks the policy hashes, the inert embeds and the display-only
-script, each against a mutant.
+installed inside `e2e/`), scripts on and off, checks the tabs (the default, show and hide,
+arrow keys, everything visible without scripts) and compares every visible count to the
+embedded data; `tests/report_ui.rs` checks the policy hashes, the inert embeds and the
+display-only script, and `tests/tabs.rs` the fix list, the verdict, the Policies rows and the
+moved sections (byte for byte against main 0392c4e5), each against a mutant.
 
 ## Neutral-name gate
 

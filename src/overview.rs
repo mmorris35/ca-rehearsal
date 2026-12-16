@@ -339,7 +339,8 @@ pub struct Overview {
 /// How many boards the page embeds at most (worst first); the page prints the cap.
 pub const BOARD_CAP: usize = 400;
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+/// `1 one` or `n many`.
+pub fn plural(n: usize, one: &str, many: &str) -> String {
     match n {
         1 => format!("1 {one}"),
         _ => format!("{n} {many}"),
@@ -906,4 +907,468 @@ pub fn board_count_check(board: &Board, trace: &Trace) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Fixes tab and the Policies tab. Every sentence, count, order and grouping here is the
+// library's; the page prints them and the script never touches them.
+
+/// One line of a fix item: one person, one app, one kind of device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixPerson {
+    pub user_id: String,
+    pub user_name: String,
+    pub app: String,
+    pub device: String,
+    pub sign_ins: usize,
+    pub would_block: usize,
+    pub would_challenge: usize,
+    /// The line as the page prints it, after the name.
+    pub text: String,
+}
+
+/// One item of the fix list: one fix (one cause row under one policy) with everyone it
+/// unblocks, or one sign-in pattern that needs a look, or one intended block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixItem {
+    /// `fix-first`, `needs-a-look` or `intended`.
+    pub kind: &'static str,
+    /// The cause row id, or `unexplained` or `ambiguous`.
+    pub cause_id: String,
+    pub policy_id: String,
+    pub policy_name: String,
+    /// The heading: the fix to do, what to decide, or why nothing is needed.
+    pub title: String,
+    /// Why, in plain words.
+    pub why: String,
+    /// The badge text, for example `2 people locked out otherwise`.
+    pub badge: String,
+    /// Distinct people in this item.
+    pub people_count: usize,
+    pub sign_ins: usize,
+    pub would_block: usize,
+    pub would_challenge: usize,
+    /// The positions in `groups[]` this item was built from.
+    pub group_indexes: Vec<usize>,
+    /// Most blocked first.
+    pub people: Vec<FixPerson>,
+}
+
+/// One row of "Who is affected": one person, once, with every item that concerns them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoRow {
+    pub user_id: String,
+    pub user_name: String,
+    pub sign_ins: usize,
+    pub would_block: usize,
+    pub would_challenge: usize,
+    /// One-based item numbers in the fix list.
+    pub items: Vec<usize>,
+    /// The item numbers as the page prints them, for example `fix 1, needs a look 3`.
+    pub items_text: String,
+}
+
+/// The Fixes tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixesView {
+    /// The verdict sentence, for example `2 people would lose access; do these 2 things first`.
+    pub verdict: String,
+    pub verdict_key: &'static str,
+    pub symbol: &'static str,
+    /// Distinct people across the fix-first and needs-a-look items (N).
+    pub affected_people: usize,
+    /// The fix-first items (M).
+    pub fix_first_items: usize,
+    pub needs_a_look_items: usize,
+    /// Caveats from the readiness counts (days of data, an incomplete read).
+    pub notes: Vec<String>,
+    /// The "could not be read" sentence.
+    pub not_read: String,
+    pub items: Vec<FixItem>,
+    pub who: Vec<WhoRow>,
+    /// The row for every enabled account that is in no item.
+    pub everyone_else: String,
+}
+
+/// One row of the Policies tab: what turning this one policy on, alone, would hit. Never
+/// summed with another row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRow {
+    pub policy_id: String,
+    pub policy_name: String,
+    pub listed: bool,
+    /// The sign-in patterns (the library's `groups` count for this policy).
+    pub patterns: usize,
+    pub would_block: usize,
+    pub would_challenge: usize,
+    /// Distinct people.
+    pub people: usize,
+    /// Patterns by explanation.
+    pub intended: usize,
+    pub fix_first: usize,
+    pub needs_a_look: usize,
+    /// The row's first cell after the name, as printed: `3 sign-ins, 2 people`.
+    pub hit_text: String,
+}
+
+fn people(n: usize) -> String {
+    plural(n, "person", "people")
+}
+
+fn kind_rank(kind: &str) -> u8 {
+    match kind {
+        "fix-first" => 0,
+        "needs-a-look" => 1,
+        _ => 2,
+    }
+}
+
+fn would_text(would_block: usize, would_challenge: usize) -> String {
+    match (would_block, would_challenge) {
+        (0, c) => format!("{c} would be asked for MFA"),
+        (b, 0) => format!("{b} would be blocked"),
+        (b, c) => format!("{b} would be blocked and {c} asked for MFA"),
+    }
+}
+
+fn distinct_people<'a>(groups: impl Iterator<Item = &'a Group>) -> usize {
+    groups
+        .map(|g| g.key.user_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
+/// The fix list: `groups[]` grouped by (cause row id, policy id). Two cause rows with the same
+/// fix wording but different ids stay two items. Every unexplained or ambiguous pattern is its
+/// own "needs a look" item. Order: fix-first, then needs-a-look, then intended; within a kind,
+/// most people first; within an item, most blocked first.
+pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
+    // The grouping key: kind rank, cause id, policy id, and the position for the one-per-pattern
+    // kinds (None for a cause row, so its patterns merge).
+    let mut by_key: BTreeMap<(u8, String, String, Option<usize>), Vec<usize>> = BTreeMap::new();
+    for (i, g) in r.groups.iter().enumerate() {
+        if g.would_block + g.would_challenge == 0 {
+            continue;
+        }
+        let key = match &g.explanation {
+            Explanation::Cause(c) => (
+                kind_rank(g.explanation.word()),
+                c.id.clone(),
+                g.key.policy_id.clone(),
+                None,
+            ),
+            Explanation::Unexplained => (1, "unexplained".into(), g.key.policy_id.clone(), Some(i)),
+            Explanation::Ambiguous { .. } => {
+                (1, "ambiguous".into(), g.key.policy_id.clone(), Some(i))
+            }
+        };
+        by_key.entry(key).or_default().push(i);
+    }
+    let mut items: Vec<FixItem> = by_key
+        .into_iter()
+        .map(|((rank, cause_id, policy_id, _), idx)| {
+            let groups: Vec<&Group> = idx.iter().map(|i| &r.groups[*i]).collect();
+            let first = groups[0];
+            let kind = match rank {
+                0 => "fix-first",
+                1 => "needs-a-look",
+                _ => "intended",
+            };
+            let (title, why) = match &first.explanation {
+                Explanation::Cause(c) => (c.fix.clone(), c.cause.clone()),
+                Explanation::Unexplained => (
+                    "Decide: this sign-in pattern has no known cause".to_string(),
+                    "No cause row matches it, so the tool cannot say whether the block is \
+                     intended or needs a fix. Look at it, then add a cause row."
+                        .to_string(),
+                ),
+                Explanation::Ambiguous { matches } => (
+                    "Decide: this sign-in pattern has more than one possible cause".to_string(),
+                    format!(
+                        "{} cause rows match it and the tool will not pick one: {}",
+                        matches.len(),
+                        matches
+                            .iter()
+                            .map(|m| format!("{} (fix: {})", m.cause, m.fix))
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    ),
+                ),
+            };
+            let people_count = distinct_people(groups.iter().copied());
+            let would_block: usize = groups.iter().map(|g| g.would_block).sum();
+            let would_challenge: usize = groups.iter().map(|g| g.would_challenge).sum();
+            let sign_ins: usize = groups.iter().map(|g| g.sign_ins).sum();
+            let badge = match kind {
+                "fix-first" if would_block > 0 => {
+                    format!("{} locked out otherwise", people(people_count))
+                }
+                "fix-first" => format!("{} asked for MFA otherwise", people(people_count)),
+                "needs-a-look" => format!("{}, needs a look", people(people_count)),
+                _ => format!("intended, {}", people(people_count)),
+            };
+            let mut people: Vec<FixPerson> = groups
+                .iter()
+                .map(|g| FixPerson {
+                    user_id: g.key.user_id.clone(),
+                    user_name: g.key.user_name.clone(),
+                    app: g.key.app_name.clone(),
+                    device: device_text(g),
+                    sign_ins: g.sign_ins,
+                    would_block: g.would_block,
+                    would_challenge: g.would_challenge,
+                    text: format!(
+                        "{} on {}: {}, {}",
+                        g.key.app_name,
+                        device_text(g),
+                        plural(g.sign_ins, "sign-in", "sign-ins"),
+                        would_text(g.would_block, g.would_challenge)
+                    ),
+                })
+                .collect();
+            people.sort_by(|a, b| {
+                b.would_block
+                    .cmp(&a.would_block)
+                    .then(b.would_challenge.cmp(&a.would_challenge))
+                    .then(a.user_name.cmp(&b.user_name))
+                    .then(a.app.cmp(&b.app))
+                    .then(a.device.cmp(&b.device))
+            });
+            FixItem {
+                kind,
+                cause_id,
+                policy_id,
+                policy_name: first.key.policy_name.clone(),
+                title,
+                why,
+                badge,
+                people_count,
+                sign_ins,
+                would_block,
+                would_challenge,
+                group_indexes: idx,
+                people,
+            }
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        kind_rank(a.kind)
+            .cmp(&kind_rank(b.kind))
+            .then(b.people_count.cmp(&a.people_count))
+            .then(b.would_block.cmp(&a.would_block))
+            .then(a.cause_id.cmp(&b.cause_id))
+            .then(a.policy_id.cmp(&b.policy_id))
+            .then(a.group_indexes.cmp(&b.group_indexes))
+    });
+    items
+}
+
+/// The verdict sentence: N counts DISTINCT people across the fix-first and needs-a-look items
+/// (a person in two items counts once); M is the number of fix-first items.
+pub fn verdict_sentence(items: &[FixItem]) -> String {
+    let n = items
+        .iter()
+        .filter(|it| it.kind != "intended")
+        .flat_map(|it| it.people.iter().map(|p| p.user_id.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let m = items.iter().filter(|it| it.kind == "fix-first").count();
+    let k = items.iter().filter(|it| it.kind == "needs-a-look").count();
+    match (n, m, k) {
+        (0, _, _) => "Nobody would lose access; nothing to do first".to_string(),
+        (n, 0, k) => format!(
+            "{} would lose access; look at {} first",
+            people(n),
+            match k {
+                1 => "this 1 thing".to_string(),
+                k => format!("these {k} things"),
+            }
+        ),
+        (n, m, _) => format!(
+            "{} would lose access; do these {} first",
+            people(n),
+            plural(m, "thing", "things")
+        ),
+    }
+}
+
+/// The "could not be read" sentence, from `notRead[]`.
+pub fn not_read_sentence(not_read: &[crate::rehearsal::NotRead]) -> String {
+    if not_read.is_empty() {
+        return "Every sign-in field the rehearsal uses could be read.".to_string();
+    }
+    let names: Vec<String> = not_read.iter().map(|n| words(&n.column)).collect();
+    format!(
+        "{} could not be read ({}); a policy condition that needs one of them is shown as not \
+         evaluated rather than guessed.",
+        plural(not_read.len(), "sign-in field", "sign-in fields"),
+        names.join(", ")
+    )
+}
+
+/// The Fixes tab, from the rehearsal (the fix list, the verdict, who is affected) and the
+/// coverage report (the enabled accounts that are in no item).
+pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> FixesView {
+    let Some(r) = rehearsal else {
+        return FixesView {
+            verdict: "No sign-in rehearsal in this report".into(),
+            verdict_key: "notDecided",
+            symbol: "?",
+            affected_people: 0,
+            fix_first_items: 0,
+            needs_a_look_items: 0,
+            notes: vec![
+                "This report was built without sign-ins, so there is no fix list. The Details \
+                 tab still applies."
+                    .into(),
+            ],
+            not_read: String::new(),
+            items: Vec::new(),
+            who: Vec::new(),
+            everyone_else: String::new(),
+        };
+    };
+    let items = fix_list(r);
+    let sw = verdict_swatch(r.readiness.verdict);
+    let mut notes = Vec::new();
+    if r.readiness.days_of_data < r.readiness.minimum_days {
+        notes.push(format!(
+            "Only {} of sign-ins were read; {} needed before this is firm.",
+            plural(r.readiness.days_of_data as usize, "day", "days"),
+            plural(r.readiness.minimum_days as usize, "day is", "days are")
+        ));
+    }
+    if r.readiness.verdict == Verdict::NotDecided {
+        notes.push(
+            "The sign-ins could not all be read, so people may be missing from this list.".into(),
+        );
+    }
+    match items.iter().filter(|it| it.kind == "intended").count() {
+        0 => {}
+        1 => notes.push("1 item is the block you intended and needs nothing.".into()),
+        n => notes.push(format!(
+            "{n} items are the blocks you intended and need nothing."
+        )),
+    }
+    // Who is affected: each person once, with every item that concerns them.
+    let mut who_map: BTreeMap<&str, WhoRow> = BTreeMap::new();
+    for (n, it) in items.iter().enumerate() {
+        for p in &it.people {
+            let row = who_map.entry(p.user_id.as_str()).or_insert_with(|| WhoRow {
+                user_id: p.user_id.clone(),
+                user_name: p.user_name.clone(),
+                sign_ins: 0,
+                would_block: 0,
+                would_challenge: 0,
+                items: Vec::new(),
+                items_text: String::new(),
+            });
+            row.sign_ins += p.sign_ins;
+            row.would_block += p.would_block;
+            row.would_challenge += p.would_challenge;
+            if !row.items.contains(&(n + 1)) {
+                row.items.push(n + 1);
+            }
+        }
+    }
+    let mut who: Vec<WhoRow> = who_map.into_values().collect();
+    for row in &mut who {
+        row.items_text = row
+            .items
+            .iter()
+            .map(|n| {
+                let it = &items[n - 1];
+                match it.kind {
+                    "fix-first" => format!("fix {n}"),
+                    "needs-a-look" => format!("needs a look {n}"),
+                    _ => format!("intended {n}"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    who.sort_by(|a, b| {
+        b.would_block
+            .cmp(&a.would_block)
+            .then(b.would_challenge.cmp(&a.would_challenge))
+            .then(a.user_name.cmp(&b.user_name))
+    });
+    let others = report
+        .users
+        .iter()
+        .filter(|u| u.account_enabled && !who.iter().any(|w| w.user_id == u.id))
+        .count();
+    let everyone_else = match others {
+        0 => "Every enabled account is listed above.".to_string(),
+        n => format!(
+            "Everyone else ({}): no sign-in of theirs would be blocked or asked for MFA by a \
+             report-only policy, or they had no sign-ins in the window. The report does not say \
+             which, so they are not \"fine\"; they are unknown.",
+            plural(n, "enabled account", "enabled accounts")
+        ),
+    };
+    let affected_people = who
+        .iter()
+        .filter(|w| w.items.iter().any(|n| items[n - 1].kind != "intended"))
+        .count();
+    FixesView {
+        verdict: verdict_sentence(&items),
+        verdict_key: sw.key,
+        symbol: sw.symbol,
+        affected_people,
+        fix_first_items: items.iter().filter(|it| it.kind == "fix-first").count(),
+        needs_a_look_items: items.iter().filter(|it| it.kind == "needs-a-look").count(),
+        notes,
+        not_read: not_read_sentence(&r.not_read),
+        items,
+        who,
+        everyone_else,
+    }
+}
+
+/// The Policies tab rows: one per report-only policy, from the library's single-policy line
+/// (`policies[]`) and that policy's own patterns. Nothing here adds rows together.
+pub fn policy_rows(r: &RehearsalReport) -> Vec<PolicyRow> {
+    r.policies
+        .iter()
+        .map(|p| {
+            let mine: Vec<&Group> = r
+                .groups
+                .iter()
+                .filter(|g| g.key.policy_id == p.id)
+                .collect();
+            let count = |word: &str| {
+                mine.iter()
+                    .filter(|g| g.explanation.word() == word)
+                    .count()
+            };
+            let people_n = distinct_people(mine.iter().copied());
+            PolicyRow {
+                policy_id: p.id.clone(),
+                policy_name: p.name.clone(),
+                listed: p.listed,
+                patterns: p.groups,
+                would_block: p.would_block,
+                would_challenge: p.would_challenge,
+                people: people_n,
+                intended: count("intended"),
+                fix_first: count("fix-first"),
+                needs_a_look: count("unexplained") + count("ambiguous"),
+                hit_text: if p.would_block + p.would_challenge == 0 {
+                    "nothing: no sign-in in the window would change".to_string()
+                } else {
+                    format!(
+                        "{}, {}",
+                        would_text(p.would_block, p.would_challenge),
+                        people(people_n)
+                    )
+                },
+            }
+        })
+        .collect()
 }
