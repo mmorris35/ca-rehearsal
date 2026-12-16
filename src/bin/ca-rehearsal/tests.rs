@@ -908,7 +908,11 @@ fn unix_folder_is_0700_and_files_are_0600() {
     assert_eq!(run_live(&mut net, limits(), &out).code, 0);
     assert_eq!(mode(&out), 0o700);
     let written = files(&out);
-    assert_eq!(written.len(), 7, "snapshot, 3 CSV, 2 JSON, 1 HTML");
+    assert_eq!(
+        written.len(),
+        8,
+        "snapshot, 4 CSV (with account-classes.csv), 2 JSON, 1 HTML"
+    );
     for (path, _) in &written {
         assert_eq!(mode(path), 0o600, "{}", path.display());
     }
@@ -1828,4 +1832,63 @@ fn a_hidden_result_is_refused() {
         err.contains("Prefer: include-unknown-enum-members"),
         "{err}"
     );
+}
+
+// Report paging design v4, C1: the default output stores each account class once; joining
+// outcomes.csv with account-classes.csv gives the --expand-outcomes (per-account) rows exactly,
+// every column but the trace key (which names a normalised trace in the class form).
+#[test]
+fn class_outcomes_join_back_to_the_per_account_file() {
+    let raw = fixture();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let live = temp_dir("classes");
+    assert_eq!(run_live(&mut net, limits(), &live).code, 0);
+    let flat = temp_dir("flat");
+    let mut idle = FakeNet::new(Pages::default());
+    let (lp, fp) = (live.display().to_string(), flat.display().to_string());
+    let run = run_cli(
+        &mut idle,
+        limits(),
+        &[
+            "replay",
+            lp.as_str(),
+            "--out",
+            fp.as_str(),
+            "--expand-outcomes",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(!flat.join("account-classes.csv").exists());
+    let lines = |p: PathBuf| -> Vec<Vec<String>> {
+        fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|l| l.split(',').map(String::from).collect())
+            .collect()
+    };
+    let members = lines(live.join("account-classes.csv"));
+    let class_rows = lines(live.join("outcomes.csv"));
+    let mut joined: Vec<Vec<String>> = Vec::new();
+    for m in &members {
+        for r in class_rows.iter().filter(|r| r[0] == m[4]) {
+            // user columns, then the class row's columns without class id and trace
+            let mut row = m[..4].to_vec();
+            row.extend_from_slice(&r[1..r.len() - 1]);
+            joined.push(row);
+        }
+    }
+    let mut want: Vec<Vec<String>> = lines(flat.join("outcomes.csv"))
+        .into_iter()
+        .map(|mut r| {
+            r.pop();
+            r
+        })
+        .collect();
+    joined.sort();
+    want.sort();
+    assert!(!want.is_empty());
+    assert_eq!(joined, want);
+    // Fewer class rows than per-account rows whenever two accounts share a class.
+    assert!(class_rows.len() <= want.len());
 }

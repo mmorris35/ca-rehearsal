@@ -22,6 +22,7 @@
 
 pub mod cases;
 pub mod causes;
+pub mod classes;
 pub mod coverage;
 pub mod device_filter;
 pub mod gate;
@@ -56,13 +57,14 @@ pub use strength::{AuthenticationStrengthPolicy, StrengthCatalog};
 /// The report schema version this library writes. 1 was the first coverage report schema; 2
 /// adds the rehearsal report (report.json, groups.csv); 3 adds partly decided outcomes (`partly`,
 /// with `alsoIf`), the grant on an undecided policy's result, the `partlyCantTell` bin, and the
-/// `cantTell` readiness verdict with its `reason`.
-pub const SCHEMA_VERSION: u32 = 3;
+/// `cantTell` readiness verdict with its `reason`; 4 writes outcomes.csv and traces.json per account
+/// class (account-classes.csv names the members; --expand-outcomes writes the per-account shape).
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn schema_version_is_three() {
-        assert_eq!(super::SCHEMA_VERSION, 3);
+    fn schema_version_is_four() {
+        assert_eq!(super::SCHEMA_VERSION, 4);
     }
 }

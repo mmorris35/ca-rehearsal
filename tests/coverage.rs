@@ -997,3 +997,138 @@ fn risk_is_a_case_dimension_so_a_risk_policy_decides_on_every_case() {
     assert!(matches!(&rows(&r, U1)[0].outcome,
         PairOutcome::Partly { also_if, .. } if also_if[0].condition == "conditions.userRiskLevels"));
 }
+
+// Report paging design v4, C1: account classes are lossless, and normalise only the account's own
+// identity (Via::User and the users condition's caseValue), never a policy's own lists.
+#[test]
+fn account_classes_expand_back_to_every_accounts_rows_and_traces() {
+    use ca_rehearsal::classes::{account_classes, expand, THIS_ACCOUNT};
+    const U4: &str = "00000000-0000-4000-8000-000000000504";
+    const U5: &str = "00000000-0000-4000-8000-000000000505";
+    const G2: &str = "00000000-0000-4000-8000-000000000602";
+    const P3: &str = "00000000-0000-4000-8000-000000000803";
+    // P1: MFA for U1 and U2 by id (Via::User), and for G1's members. P2: block for all users except
+    // U3 by name and G1 and G2 by group. P3: MFA for G1's members, except U3 by name (U3 is not in
+    // G1, so its users condition fails while the policy's list names it).
+    let mut p1 = policy(
+        P1,
+        "MFA",
+        json!({"includeUsers": [U1, U2], "includeGroups": [G1]}),
+        &["mfa"],
+    );
+    p1["conditions"]["clientAppTypes"] = json!(["all"]);
+    let p2 = policy(
+        P2,
+        "Block",
+        json!({"includeUsers": ["All"], "excludeUsers": [U3], "excludeGroups": [G1, G2]}),
+        &["block"],
+    );
+    let p3 = policy(
+        P3,
+        "MFA G1",
+        json!({"includeGroups": [G1], "excludeUsers": [U3]}),
+        &["mfa"],
+    );
+    let s = snapshot(
+        vec![p1, p2, p3],
+        vec![
+            user(U1, "Avery One"),
+            user(U2, "Blake Two"),
+            user(U3, "Casey Three"),
+            user(U4, "Drew Four"),
+            user(U5, "Emery Five"),
+        ],
+        json!({"groups": [
+            group(G1, "Staff", &[U4], &[U4], "complete"),
+            group(G2, "Contractors", &[U5], &[U5], "complete")
+        ]}),
+    );
+    let r = run(&s, &cases(BROWSER_CASE));
+    let c = account_classes(&r).unwrap();
+    // U1 and U2 differ only by their own ids (both included by id, both blocked): one class.
+    // U3 is excluded from the block by name, U4 through the group: each its own class.
+    let class_of = |u: &str| {
+        c.classes
+            .iter()
+            .find(|k| k.members.iter().any(|m| m == u))
+            .unwrap()
+            .id
+            .clone()
+    };
+    assert_eq!(class_of(U1), class_of(U2));
+    assert_ne!(class_of(U3), class_of(U4));
+    assert_ne!(class_of(U1), class_of(U3));
+    // U3 (excluded by name) and U5 (excluded through G2) end the same way, for different reasons:
+    // different classes, because the reason is in the trace.
+    let rows_of = |u: &str| {
+        r.outcomes
+            .iter()
+            .filter(|o| o.user_id == u)
+            .map(|o| o.outcome.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows_of(U3), rows_of(U5));
+    assert_ne!(class_of(U3), class_of(U5));
+    assert_eq!(c.classes.len(), 4);
+    // P3 excludes U3 by name: that reason keeps U3's own id in the normalised trace (never the token).
+    let u3_class = c
+        .classes
+        .iter()
+        .find(|k| k.members.iter().any(|m| m == U3))
+        .unwrap();
+    let u3_trace = &c.traces[&u3_class.rows[0].trace];
+    let p3_entry = u3_trace.policies.iter().find(|e| e.id == P3).unwrap();
+    let p3_text = serde_json::to_string(&p3_entry.result).unwrap();
+    assert!(
+        p3_text.contains(U3) && !p3_text.contains(THIS_ACCOUNT),
+        "{p3_text}"
+    );
+    // Every identity field holds the token; the policy lists (U1 and U2 in P1's includeUsers, U3 in
+    // P2's excludeUsers) are untouched.
+    for t in c.traces.values() {
+        for e in &t.policies {
+            match &e.result {
+                ca_rehearsal::coverage::TraceResult::Applies {
+                    via: ca_rehearsal::Via::User { id },
+                    ..
+                } => {
+                    assert_eq!(id, THIS_ACCOUNT)
+                }
+                ca_rehearsal::coverage::TraceResult::DoesNotApply(
+                    ca_rehearsal::NotApplying::Condition {
+                        condition,
+                        case_value,
+                        policy_value,
+                    },
+                ) if condition == "conditions.users" => {
+                    assert_eq!(case_value, &json!(THIS_ACCOUNT));
+                    let lists = policy_value.to_string();
+                    assert!(lists.contains(U1) || lists.contains(U3), "{lists}");
+                }
+                _ => {}
+            }
+        }
+    }
+    // Lossless: the expansion equals coverage()'s rows and traces.
+    let (rows, traces) = expand(&c);
+    let key = |o: &ca_rehearsal::coverage::OutcomeRow| {
+        (o.user_id.clone(), o.case_id.clone(), o.activated)
+    };
+    let mut got = rows.clone();
+    got.sort_by_key(key);
+    let mut want = r.outcomes.clone();
+    want.sort_by_key(key);
+    assert_eq!(got, want);
+    assert_eq!(traces, r.traces);
+    // The pinned fixture expands back too.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let snap: TenantSnapshot =
+        serde_json::from_str(&fs::read_to_string(dir.join("coverage-snapshot.json")).unwrap())
+            .unwrap();
+    let r = run(
+        &snap,
+        &parse_cases(&fs::read_to_string(dir.join("coverage-cases.toml")).unwrap()).unwrap(),
+    );
+    let (rows, traces) = expand(&account_classes(&r).unwrap());
+    assert_eq!((rows.len(), traces), (r.outcomes.len(), r.traces));
+}

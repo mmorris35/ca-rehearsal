@@ -358,6 +358,96 @@ pub fn traces_json(report: &CoverageReport) -> String {
     .unwrap_or_default()
 }
 
+/// The class rows of [`crate::classes::account_classes`]: one line per (class, case, row), the
+/// columns of [`outcomes_csv`] with the class id in place of the account. account-classes.csv names
+/// each class's members; joining the two gives outcomes_csv's rows (the trace keys name the
+/// normalised traces of [`classed_traces_json`]).
+pub fn classed_outcomes_csv(c: &crate::classes::ClassedOutcomes) -> String {
+    let mut out = csv_line(
+        &[
+            "class_id",
+            "case_id",
+            "row",
+            "outcome",
+            "not_evaluated",
+            "can_be_met",
+            "can_be_met_detail",
+            "alternative",
+            "listed_exception",
+            "trace",
+        ]
+        .map(String::from),
+    );
+    for class in &c.classes {
+        for row in &class.rows {
+            let (met, detail) = can_be_met_parts(&row.can_be_met);
+            let alternative = c
+                .traces
+                .get(&row.trace)
+                .map(|t| alternative_text(&t.alternative))
+                .unwrap_or_default();
+            out.push_str(&csv_line(&[
+                class.id.clone(),
+                row.case_id.clone(),
+                if row.activated {
+                    "activated"
+                } else {
+                    "at rest"
+                }
+                .into(),
+                outcome_text(&row.outcome).into(),
+                not_evaluated_text(&row.outcome),
+                met.into(),
+                detail,
+                alternative,
+                row.listed_exception.to_string(),
+                row.trace.clone(),
+            ]));
+        }
+    }
+    out
+}
+
+/// One line per account: its class (see [`classed_outcomes_csv`]).
+pub fn account_classes_csv(report: &CoverageReport, c: &crate::classes::ClassedOutcomes) -> String {
+    let mut out = csv_line(
+        &[
+            "user_id",
+            "user_display_name",
+            "user_principal_name",
+            "account_enabled",
+            "class_id",
+        ]
+        .map(String::from),
+    );
+    let users: BTreeMap<&str, _> = report.users.iter().map(|u| (u.id.as_str(), u)).collect();
+    for class in &c.classes {
+        for m in &class.members {
+            let Some(user) = users.get(m.as_str()) else {
+                continue;
+            };
+            out.push_str(&csv_line(&[
+                user.id.clone(),
+                user.display_name.clone(),
+                user.user_principal_name.clone(),
+                user.account_enabled.to_string(),
+                class.id.clone(),
+            ]));
+        }
+    }
+    out
+}
+
+/// The normalised traces the class rows name; the account's own id is [`crate::classes::THIS_ACCOUNT`].
+pub fn classed_traces_json(c: &crate::classes::ClassedOutcomes) -> String {
+    serde_json::to_string_pretty(&json!({
+        "schemaVersion": SCHEMA_VERSION,
+        "accountToken": crate::classes::THIS_ACCOUNT,
+        "traces": c.traces,
+    }))
+    .unwrap_or_default()
+}
+
 /// The whole report as JSON (it carries `schemaVersion`).
 pub fn report_json(report: &CoverageReport) -> String {
     serde_json::to_string_pretty(report).unwrap_or_default()
