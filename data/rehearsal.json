@@ -1,5 +1,8 @@
 {
-  "_source": "The rehearsal view's window and threshold (src/rehearsal.rs, src/bin/ca-rehearsal/graph.rs). windowDays: how many days of sign-ins the command line reads. minimumDays: the days of data (first to last sign-in, inclusive) the headline needs before it can say yes. See docs/p3-notes.md.",
+  "_source": "The rehearsal view's window and threshold (src/rehearsal.rs, src/bin/ca-rehearsal/graph.rs). windowDays: how many days of sign-ins the command line reads. minimumDays: the days of data (first to last sign-in, inclusive) the headline needs before it can say yes. See docs/p3-notes.md. wording: sentences the readiness verdict prints (noCountedSignIns: the reason when no sign-in in the data is one a report-only policy applies to, so the verdict is can't tell, never yes).",
   "windowDays": 7,
-  "minimumDays": 7
+  "minimumDays": 7,
+  "wording": {
+    "noCountedSignIns": "no sign-ins the report-only policies apply to"
+  }
 }

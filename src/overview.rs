@@ -146,9 +146,10 @@ pub fn outcome_swatch(o: &PairOutcome, can_be_met: &Option<CanBeMet>) -> &'stati
         PairOutcome::MfaOnly => swatch("mfaOnly"),
         PairOutcome::DeviceOnly => swatch("deviceOnly"),
         PairOutcome::NothingRequired => swatch("nothingRequired"),
-        PairOutcome::NotEvaluated { .. } | PairOutcome::NotEvaluatedRead { .. } => {
-            swatch("notEvaluated")
-        }
+        // Partly decided is still can't tell: never the colour of its decided outcome.
+        PairOutcome::NotEvaluated { .. }
+        | PairOutcome::NotEvaluatedRead { .. }
+        | PairOutcome::Partly { .. } => swatch("notEvaluated"),
     }
 }
 
@@ -156,7 +157,7 @@ fn verdict_swatch(v: Verdict) -> &'static Swatch {
     let key = match v {
         Verdict::Yes => "yes",
         Verdict::No => "no",
-        Verdict::NotDecided => "notDecided",
+        Verdict::NotDecided | Verdict::CantTell => "notDecided",
     };
     VERDICT_SWATCHES
         .iter()
@@ -401,6 +402,9 @@ pub fn headline(rehearsal: Option<&RehearsalReport>) -> Headline {
     ));
     if r.sign_ins == 0 {
         sentences.push("No sign-ins were read in the window.".into());
+    }
+    if let Some(reason) = &rd.reason {
+        sentences.insert(0, format!("Can't tell: {reason}."));
     }
     Headline {
         big: format!("Ready to enforce: {}", rd.verdict.text()),
@@ -681,7 +685,7 @@ fn reason_text(r: &TraceResult) -> String {
             )
         }
         TraceResult::DoesNotApply(n) => format!("{n}"),
-        TraceResult::NotEvaluated { condition } => format!("undecided: {condition}"),
+        TraceResult::NotEvaluated { condition, .. } => format!("undecided: {condition}"),
         TraceResult::NotEvaluatedRead { because } => {
             format!("undecided: read {}", crate::report::missing_text(because))
         }
@@ -705,11 +709,13 @@ fn policy_result(r: &TraceResult) -> Option<PolicyResult> {
             grant: grant.clone(),
         }),
         TraceResult::DoesNotApply(n) => Some(PolicyResult::DoesNotApply(n.clone())),
-        TraceResult::NotEvaluated { condition } => Some(PolicyResult::NotEvaluated {
+        TraceResult::NotEvaluated { condition, grant } => Some(PolicyResult::NotEvaluated {
             condition: condition.clone(),
+            grant: grant.clone(),
         }),
         TraceResult::NotEvaluatedRead { because } => Some(PolicyResult::NotEvaluated {
             condition: format!("read {}", crate::report::missing_text(because)),
+            grant: None,
         }),
         TraceResult::Disabled => None,
     }
@@ -731,6 +737,7 @@ fn ending(o: &PairOutcome, can_be_met: &Option<CanBeMet>) -> Ending {
                 "not evaluated: policy {policy_id}, read {}",
                 crate::report::missing_text(because)
             ),
+            PairOutcome::Partly { .. } => crate::report::partly_text(o),
             _ => crate::report::outcome_text(o).to_string(),
         }
     };
@@ -1461,7 +1468,13 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
     };
     let (affected_people, prompted_people, cant_tell_people) = blocked_and_prompted_people(&items);
     FixesView {
-        verdict: verdict_sentence(&items),
+        // The one verdict object: a can't-tell readiness is never shown as "nobody would lose access".
+        verdict: match &r.readiness.reason {
+            Some(reason) if r.readiness.verdict == Verdict::CantTell => {
+                format!("Can't tell: {reason}")
+            }
+            _ => verdict_sentence(&items),
+        },
         verdict_key: sw.key,
         symbol: sw.symbol,
         prompt: prompt_sentence(&items),
@@ -1622,7 +1635,7 @@ fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, S
             Outcome::Blocked => "red",
             Outcome::NothingRequired => "green",
             Outcome::MfaOnly | Outcome::DeviceOnly | Outcome::MfaPlusDevice => "yellow",
-            Outcome::NotEvaluated { .. } => "grey",
+            Outcome::NotEvaluated { .. } | Outcome::Partly { .. } => "grey",
         }
     };
     let replay_text = match (&p.outcome, &p.can_be_met) {
@@ -1646,6 +1659,7 @@ fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, S
         ) => {
             format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
         }
+        (Outcome::Partly { .. }, _) => format!("can't tell: {}", p.outcome),
     };
     let replay_swatch = if replay_state == "grey" {
         swatch("notEvaluated")

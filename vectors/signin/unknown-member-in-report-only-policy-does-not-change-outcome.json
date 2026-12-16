@@ -133,7 +133,15 @@
     "reportOnly": {
       "00000000-0000-0000-0000-000000000039": {
         "notEvaluated": {
-          "condition": "conditions.fooConditions"
+          "condition": "conditions.fooConditions",
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
         }
       }
     }

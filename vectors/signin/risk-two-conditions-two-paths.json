@@ -139,12 +139,28 @@
     "policies": {
       "00000000-0000-0000-0000-000000000120": {
         "notEvaluated": {
-          "condition": "conditions.signInRiskLevels"
+          "condition": "conditions.signInRiskLevels",
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
         }
       },
       "00000000-0000-0000-0000-000000000121": {
         "notEvaluated": {
-          "condition": "conditions.userRiskLevels"
+          "condition": "conditions.userRiskLevels",
+          "grant": {
+            "operator": "OR",
+            "controls": [
+              {
+                "kind": "mfa"
+              }
+            ]
+          }
         }
       }
     },

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "header": {
     "users": 3,
     "enabledUsers": 2,
@@ -318,6 +318,7 @@
       "deviceOnly": 0,
       "nothingRequired": 0,
       "notEvaluated": 0,
+      "partlyCantTell": 0,
       "cannotBeMet": 2
     },
     "activated": {
@@ -328,6 +329,7 @@
       "deviceOnly": 0,
       "nothingRequired": 0,
       "notEvaluated": 0,
+      "partlyCantTell": 0,
       "cannotBeMet": 0
     }
   },

@@ -43,20 +43,22 @@ pub use mfa::{requires_mfa_on_every_sign_in, MfaAnswer, NoReason};
 pub use policy::Policy;
 pub use rehearsal::{rehearsal, FieldTable, RehearsalError, RehearsalReport, Settings, Verdict};
 pub use signin::{
-    evaluate, Account, Alternative, ApplicationSuites, BrowserFamily, CanBeMet, Control,
+    evaluate, Account, AlsoIf, Alternative, ApplicationSuites, BrowserFamily, CanBeMet, Control,
     DeviceState, EvaluateOptions, Evaluation, ExclusionKind, GrantDemand, NotApplying, Outcome,
-    PolicyResult, PolicyTrace, SignInCase, Unmet, Via,
+    PolicyResult, PolicyTrace, SignInCase, Unmet, Via, Would,
 };
 pub use strength::{AuthenticationStrengthPolicy, StrengthCatalog};
 
 /// The report schema version this library writes. 1 was the first coverage report schema; 2
-/// adds the rehearsal report (report.json, groups.csv).
-pub const SCHEMA_VERSION: u32 = 2;
+/// adds the rehearsal report (report.json, groups.csv); 3 adds partly decided outcomes (`partly`,
+/// with `alsoIf`), the grant on an undecided policy's result, the `partlyCantTell` bin, and the
+/// `cantTell` readiness verdict with its `reason`.
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn schema_version_is_two() {
-        assert_eq!(super::SCHEMA_VERSION, 2);
+    fn schema_version_is_three() {
+        assert_eq!(super::SCHEMA_VERSION, 3);
     }
 }

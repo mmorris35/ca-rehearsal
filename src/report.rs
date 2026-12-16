@@ -119,7 +119,23 @@ pub fn outcome_text(o: &PairOutcome) -> &'static str {
         PairOutcome::DeviceOnly => "device only",
         PairOutcome::NothingRequired => "nothing required",
         PairOutcome::NotEvaluated { .. } | PairOutcome::NotEvaluatedRead { .. } => "not evaluated",
+        PairOutcome::Partly { .. } => "partly can't tell",
     }
+}
+
+/// A partly decided outcome in words: the decided part, then each policy that may also apply.
+pub fn partly_text(o: &PairOutcome) -> String {
+    let PairOutcome::Partly { decided, also_if } = o else {
+        return String::new();
+    };
+    let mut s = format!("partly can't tell: {}", outcome_text(decided));
+    for a in also_if {
+        s.push_str(&format!(
+            "; also {} if policy {} applies (can't tell: {})",
+            a.would, a.policy_id, a.condition
+        ));
+    }
+    s
 }
 
 fn not_evaluated_text(o: &PairOutcome) -> String {
@@ -131,6 +147,7 @@ fn not_evaluated_text(o: &PairOutcome) -> String {
         PairOutcome::NotEvaluatedRead { policy_id, because } => {
             format!("policy {policy_id}: read {}", missing_text(because))
         }
+        PairOutcome::Partly { .. } => partly_text(o),
         _ => String::new(),
     }
 }
@@ -795,6 +812,7 @@ fn bins_rows(name: &str, b: &Bins) -> String {
             b.device_only.to_string(),
             b.nothing_required.to_string(),
             b.not_evaluated.to_string(),
+            b.partly_cant_tell.to_string(),
             b.cannot_be_met.to_string(),
         ],
         false,
@@ -867,7 +885,7 @@ fn result_text(r: &TraceResult) -> String {
             format!("applies via {}; grant {}", j(via), j(grant))
         }
         TraceResult::DoesNotApply(n) => format!("does not apply: {}", j(n)),
-        TraceResult::NotEvaluated { condition } => format!("not evaluated: {condition}"),
+        TraceResult::NotEvaluated { condition, .. } => format!("not evaluated: {condition}"),
         TraceResult::NotEvaluatedRead { because } => {
             format!("not evaluated: read {}", missing_text(because))
         }
@@ -1156,6 +1174,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
             "device only",
             "nothing required",
             "not evaluated",
+            "partly can't tell",
             "required, but this case cannot meet it",
         ]
         .map(String::from),
@@ -1215,6 +1234,16 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
             })
         ),
         "not evaluated",
+    )))
+    .chain(std::iter::once((
+        format!(
+            "outcomeKey={}",
+            variant_key(&PairOutcome::Partly {
+                decided: Box::new(PairOutcome::NothingRequired),
+                also_if: Vec::new(),
+            })
+        ),
+        "partly can't tell",
     )))
     .collect();
     let state_options: Vec<(String, &str)> = [
