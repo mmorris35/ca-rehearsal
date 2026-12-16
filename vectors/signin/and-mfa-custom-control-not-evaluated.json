@@ -78,14 +78,14 @@
       "partly": {
         "alsoIf": [
           {
-            "condition": "grantControls.customAuthenticationFactors",
+            "condition": "grantControls.customAuthenticationFactors: 00000000-0000-0000-0000-000000000041",
             "policyId": "00000000-0000-0000-0000-000000000025",
             "would": {
               "kind": "notKnown"
             }
           }
         ],
-        "decided": "nothingRequired"
+        "decided": "mfaOnly"
       }
     }
   }
