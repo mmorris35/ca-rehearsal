@@ -29,6 +29,8 @@ replay     re-runs the analysis from the snapshot.json in <snapshot-folder>, wit
                Microsoft Graph Command Line Tools (for organizations that block it).
 --exceptions   a file of object ids you mark as intended exceptions, one per line (# comments).
 --force        write into an existing folder that is not empty.
+--expand-outcomes  write outcomes.csv and traces.json one row per account, as before schema 4
+               (by default, accounts with identical rows share one class: account-classes.csv).
 
 The output folder holds every user's sign-in name and group memberships: treat it as sensitive
 directory data.";
@@ -54,6 +56,8 @@ pub struct LiveArgs {
     pub device_code: bool,
     pub exceptions: Option<PathBuf>,
     pub force: bool,
+    /// Write outcomes.csv and traces.json one row per account (schema 3's shape) instead of per class.
+    pub expand_outcomes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +66,8 @@ pub struct ReplayArgs {
     pub out: PathBuf,
     pub exceptions: Option<PathBuf>,
     pub force: bool,
+    /// Write outcomes.csv and traces.json one row per account (schema 3's shape) instead of per class.
+    pub expand_outcomes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,7 +154,7 @@ fn live(args: &[String]) -> Result<Command, String> {
             "--cloud",
             "--exceptions",
         ],
-        &["--browser", "--device-code", "--force"],
+        &["--browser", "--device-code", "--force", "--expand-outcomes"],
     )?;
     if let Some(extra) = p.positional.first() {
         return Err(format!("unexpected argument {extra}"));
@@ -183,11 +189,16 @@ fn live(args: &[String]) -> Result<Command, String> {
         device_code: p.flags.contains("--device-code"),
         exceptions: p.values.remove("--exceptions").map(PathBuf::from),
         force: p.flags.contains("--force"),
+        expand_outcomes: p.flags.contains("--expand-outcomes"),
     }))
 }
 
 fn replay(args: &[String]) -> Result<Command, String> {
-    let mut p = options(args, &["--out", "--exceptions"], &["--force"])?;
+    let mut p = options(
+        args,
+        &["--out", "--exceptions"],
+        &["--force", "--expand-outcomes"],
+    )?;
     let [snapshot] = p.positional.as_slice() else {
         return Err("replay takes one snapshot folder".into());
     };
@@ -198,6 +209,7 @@ fn replay(args: &[String]) -> Result<Command, String> {
         out: PathBuf::from(out),
         exceptions: p.values.remove("--exceptions").map(PathBuf::from),
         force: p.flags.contains("--force"),
+        expand_outcomes: p.flags.contains("--expand-outcomes"),
     }))
 }
 

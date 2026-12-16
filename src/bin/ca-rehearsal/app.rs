@@ -10,9 +10,11 @@ use crate::graph::{self, RawSnapshot, ReadStop, TokenGraph, Unauthorized, FORMAT
 use crate::http::{Clock, Transport};
 use crate::limits::Limits;
 use crate::output::{self, OutputError};
+use ca_rehearsal::classes::account_classes;
 use ca_rehearsal::coverage::{CoverageReport, ReadStatus};
 use ca_rehearsal::report::{
-    groups_csv, matrix_csv, outcomes_csv, rehearsal_json, report_html_with_rehearsal, traces_json,
+    account_classes_csv, classed_outcomes_csv, classed_traces_json, groups_csv, matrix_csv,
+    outcomes_csv, rehearsal_json, report_html_with_rehearsal, traces_json,
 };
 use ca_rehearsal::{
     coverage, default_cases, default_causes, excluded_applications, rehearsal, risk_classes,
@@ -47,6 +49,8 @@ pub enum CliError {
     Snapshot(String),
     /// The sign-ins carry a hidden result: the rehearsal view refuses them by name.
     Rehearsal(RehearsalError),
+    /// The account classes could not be built (an account id equals the class token).
+    Classes(String),
 }
 
 impl fmt::Display for CliError {
@@ -76,6 +80,7 @@ impl fmt::Display for CliError {
             ),
             CliError::Snapshot(m) => write!(f, "snapshot: {m}"),
             CliError::Rehearsal(e) => write!(f, "rehearsal: {e}"),
+            CliError::Classes(m) => write!(f, "account classes: {m}"),
         }
     }
 }
@@ -193,7 +198,7 @@ fn live(a: &LiveArgs, deps: &mut Deps) -> Result<(), CliError> {
         )
         .map_err(CliError::Unauthorized)?
     };
-    write_outputs(&raw, &exceptions, &a.out, deps)
+    write_outputs(&raw, &exceptions, &a.out, a.expand_outcomes, deps)
 }
 
 fn replay(a: &ReplayArgs, deps: &mut Deps) -> Result<(), CliError> {
@@ -210,7 +215,7 @@ fn replay(a: &ReplayArgs, deps: &mut Deps) -> Result<(), CliError> {
         )));
     }
     output::prepare(&a.out, a.force)?;
-    write_outputs(&raw, &exceptions, &a.out, deps)
+    write_outputs(&raw, &exceptions, &a.out, a.expand_outcomes, deps)
 }
 
 /// The snapshot file: every raw read with its status.
@@ -338,6 +343,7 @@ fn write_outputs(
     raw: &RawSnapshot,
     exceptions: &[String],
     dir: &Path,
+    expand_outcomes: bool,
     deps: &mut Deps,
 ) -> Result<(), CliError> {
     output::write(dir, "snapshot.json", &snapshot_json(raw))?;
@@ -348,10 +354,26 @@ fn write_outputs(
         coverage: report,
         rehearsal,
     } = analyse(raw, exceptions, &deps.limits)?;
+    // Report paging design v4, C1: by default accounts with identical rows share one class (stored
+    // once, with account-classes.csv naming the members); --expand-outcomes writes one row per account.
+    let classed = account_classes(&report).map_err(|e| CliError::Classes(e.to_string()))?;
+    let (outcomes, traces) = if expand_outcomes {
+        (outcomes_csv(&report), traces_json(&report))
+    } else {
+        output::write(
+            dir,
+            "account-classes.csv",
+            &account_classes_csv(&report, &classed),
+        )?;
+        (
+            classed_outcomes_csv(&classed),
+            classed_traces_json(&classed),
+        )
+    };
     for (name, text) in [
         ("matrix.csv", matrix_csv(&report)),
-        ("outcomes.csv", outcomes_csv(&report)),
-        ("traces.json", traces_json(&report)),
+        ("outcomes.csv", outcomes),
+        ("traces.json", traces),
         ("groups.csv", groups_csv(&rehearsal)),
         ("report.json", rehearsal_json(&rehearsal)),
         (
