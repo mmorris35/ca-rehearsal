@@ -305,12 +305,12 @@ pub fn observed_paths(
 fn parts<'a>(
     list: impl Iterator<Item = (&'a Deciders, &'a PathOutcome, &'a Option<Standing>)>,
 ) -> Vec<EndingPart> {
-    let mut groups: Vec<((&PathOutcome, &Option<Standing>), Vec<&Deciders>)> = Vec::new();
+    type Bucket<'a> = ((&'a PathOutcome, &'a Option<Standing>), Vec<&'a Deciders>);
+    let mut groups: Vec<Bucket> = Vec::new();
     for (d, e, st) in list {
-        match groups
-            .iter_mut()
-            .find(|((g, gs), _)| same_ending(g, e) && gs.as_ref().map(Standing::word) == st.as_ref().map(Standing::word))
-        {
+        match groups.iter_mut().find(|((g, gs), _)| {
+            same_ending(g, e) && gs.as_ref().map(Standing::word) == st.as_ref().map(Standing::word)
+        }) {
             Some((_, ds)) => ds.push(d),
             None => groups.push(((e, st), vec![d])),
         }

@@ -7,8 +7,8 @@
 //! test that proves a broken page fails it.
 
 use ca_rehearsal::coverage::{CoverageReport, ReadStatus};
-use ca_rehearsal::overview::{FixesView, People, 
-    before_after, fixes_view, path_ending, people_view, BeforeAfter, FixesView, People,
+use ca_rehearsal::overview::{
+    before_after, fixes_view, path_ending, people_view, policy_rows, BeforeAfter, FixesView, People,
 };
 use ca_rehearsal::paths::{sign_in_results, EndingPart, ObservedPath};
 use ca_rehearsal::rehearsal::{rehearsal, FieldTable, Standing};
@@ -374,10 +374,26 @@ fn people_check(v: &People, r: &RehearsalReport, c: &CoverageReport) -> Result<(
                 if unknown && side.state == "green" {
                     return Err(format!("tile {title_start} is green with an unknown part"));
                 }
+                // A part the classifier decided (a standing) is what it says, whatever the
+                // replay alone would have said; the rest is undecided when the replay is.
                 let undecided = |q: &EndingPart| {
-                    matches!(q.outcome, Outcome::NotEvaluated { .. })
-                        || matches!(q.can_be_met, Some(CanBeMet::Unknown { .. }))
+                    q.standing.is_none()
+                        && (matches!(q.outcome, Outcome::NotEvaluated { .. })
+                            || matches!(q.can_be_met, Some(CanBeMet::Unknown { .. })))
                 };
+                if parts.iter().any(|q| q.standing.is_some()) && side.state == "green" {
+                    return Err(format!("tile {title_start} is green with a counted part"));
+                }
+                if parts
+                    .iter()
+                    .any(|q| matches!(q.standing, Some(Standing::CantTell { .. })))
+                    && side.state != "grey"
+                {
+                    return Err(format!(
+                        "tile {title_start} is {} with a can't-tell part",
+                        side.state
+                    ));
+                }
                 if parts.iter().any(undecided) && side.state == "green" {
                     return Err(format!(
                         "tile {title_start} is green with an undecided part"
@@ -585,7 +601,10 @@ fn class_check(fx: &FixesView, v: &BeforeAfter, people: &People) -> Result<(), S
                     "can't tell" => 1,
                     _ => 2,
                 };
-                Ok(classes.into_iter().min_by_key(|c| rank(c)).unwrap_or("prompted"))
+                Ok(classes
+                    .into_iter()
+                    .min_by_key(|c| rank(c))
+                    .unwrap_or("prompted"))
             };
             let got = worst(&rows)?;
             if got != want {
@@ -1051,7 +1070,11 @@ fn user_three_is_blocked_on_fixes_before_after_and_people_and_in_nobody_s_prompt
     // The pattern: the log says interrupted, the replay says cannot be met, the standing is
     // blocked.
     let g = r.groups.iter().find(|g| g.key.user_id == three).unwrap();
-    assert_eq!((g.would_block, g.would_challenge), (0, 1), "the log's counts stay");
+    assert_eq!(
+        (g.would_block, g.would_challenge),
+        (0, 1),
+        "the log's counts stay"
+    );
     assert_eq!(g.can_be_met, ca_rehearsal::rehearsal::Met::No);
     assert_eq!(g.standing, Standing::Blocked);
     assert_eq!((g.blocked, g.prompted, g.cant_tell), (1, 0, 0));
@@ -1087,7 +1110,11 @@ fn user_three_is_blocked_on_fixes_before_after_and_people_and_in_nobody_s_prompt
     let rows = policy_rows(&r);
     let dev = rows.iter().find(|row| row.policy_id == P_DEVICE).unwrap();
     assert_eq!((dev.blocked, dev.prompted, dev.cant_tell), (4, 0, 0));
-    assert!(dev.hit_text.starts_with("4 would be blocked, 2 people"), "{}", dev.hit_text);
+    assert!(
+        dev.hit_text.starts_with("4 would be blocked, 2 people"),
+        "{}",
+        dev.hit_text
+    );
     // Before / After: red with on, and a lock-out in the summary count.
     let row = v
         .rows
@@ -1095,8 +1122,18 @@ fn user_three_is_blocked_on_fixes_before_after_and_people_and_in_nobody_s_prompt
         .find(|row| row.user_id == three && row.app_name == "Example Mail")
         .unwrap();
     assert_eq!(row.with_on.state, "red");
-    assert!(row.with_on.text.starts_with("blocked in effect"), "{}", row.with_on.text);
-    assert_eq!(v.lock_outs, 2);
+    assert!(
+        row.with_on.text.starts_with("blocked in effect"),
+        "{}",
+        row.with_on.text
+    );
+    assert!(row.changed && row.today.state != "red");
+    let want = v
+        .rows
+        .iter()
+        .filter(|r| r.changed && r.with_on.state == "red" && r.today.state != "red")
+        .count();
+    assert_eq!(v.lock_outs, want);
     // People: the tile is red.
     let tile = p
         .persons
@@ -1149,12 +1186,21 @@ fn success_with_cannot_be_met_is_cant_tell_on_every_tab_and_keeps_the_verdict_no
         (0, 0, 1)
     );
     assert_eq!(fx.verdict_key, "no");
-    assert!(fx.cant_tell.starts_with("1 person: can't tell yet"), "{}", fx.cant_tell);
-    assert_eq!(fx.verdict, "Nobody is known to lose access yet; 1 person can't tell");
+    assert!(
+        fx.cant_tell.starts_with("1 person: can't tell yet"),
+        "{}",
+        fx.cant_tell
+    );
+    assert_eq!(
+        fx.verdict,
+        "Nobody is known to lose access yet; 1 person can't tell"
+    );
     let row = &v.rows[0];
     assert_eq!(row.with_on.state, "grey");
     assert!(
-        row.with_on.text.starts_with("can't tell: the log and the replay disagree"),
+        row.with_on
+            .text
+            .starts_with("can't tell: the log and the replay disagree"),
         "{}",
         row.with_on.text
     );
@@ -1215,6 +1261,9 @@ fn mutant_before_after_reading_the_log_result_for_user_three_is_caught_by_class_
     tile.with_on.state = "yellow";
     assert_eq!(
         class_check(&fx, &v, &p),
-        Err("user.three@example.invalid in Example Mail: Fixes says blocked, People says prompted".into())
+        Err(
+            "user.three@example.invalid in Example Mail: Fixes says blocked, People says prompted"
+                .into()
+        )
     );
 }

@@ -1459,8 +1459,7 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
             plural(n, "enabled account", "enabled accounts")
         ),
     };
-    let (affected_people, prompted_people, cant_tell_people) =
-        blocked_and_prompted_people(&items);
+    let (affected_people, prompted_people, cant_tell_people) = blocked_and_prompted_people(&items);
     FixesView {
         verdict: verdict_sentence(&items),
         verdict_key: sw.key,
@@ -1633,26 +1632,28 @@ fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, S
         format!("can't tell: {reason}")
     } else {
         match (&p.outcome, &p.can_be_met) {
-        (_, Some(CanBeMet::No { .. })) => format!("blocked in effect: {}", e.text),
-        (_, Some(CanBeMet::Unknown { path })) => format!(
-            "can't tell: {}, but whether this sign-in can meet it depends on {path}, which \
+            (_, Some(CanBeMet::No { .. })) => format!("blocked in effect: {}", e.text),
+            (_, Some(CanBeMet::Unknown { path })) => format!(
+                "can't tell: {}, but whether this sign-in can meet it depends on {path}, which \
              the tool could not decide",
-            e.text
-        ),
-        (Outcome::Blocked, _) => "blocked".to_string(),
-        (Outcome::NothingRequired, _) => "signs in with nothing asked".to_string(),
-        (Outcome::MfaOnly, _) => "asked for MFA, then signs in".to_string(),
-        (Outcome::DeviceOnly, _) => "needs the device check, then signs in".to_string(),
-        (Outcome::MfaPlusDevice, _) => "asked for MFA and the device check, then signs in".into(),
-        (
-            Outcome::NotEvaluated {
-                policy_id,
-                condition,
-            },
-            _,
-        ) => {
-            format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
-        }
+                e.text
+            ),
+            (Outcome::Blocked, _) => "blocked".to_string(),
+            (Outcome::NothingRequired, _) => "signs in with nothing asked".to_string(),
+            (Outcome::MfaOnly, _) => "asked for MFA, then signs in".to_string(),
+            (Outcome::DeviceOnly, _) => "needs the device check, then signs in".to_string(),
+            (Outcome::MfaPlusDevice, _) => {
+                "asked for MFA and the device check, then signs in".into()
+            }
+            (
+                Outcome::NotEvaluated {
+                    policy_id,
+                    condition,
+                },
+                _,
+            ) => {
+                format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
+            }
         }
     };
     // A can't-tell ending wears the undecided swatch, whatever outcome it would otherwise have.

@@ -89,12 +89,10 @@ impl Met {
     pub fn of(can_be_met: &Option<crate::signin::CanBeMet>, policy_id: Option<&str>) -> Met {
         use crate::signin::CanBeMet;
         match can_be_met {
-            Some(CanBeMet::No { policy_id: p, .. }) => {
-                match policy_id {
-                    Some(id) if id != p => Met::Yes,
-                    _ => Met::No,
-                }
-            }
+            Some(CanBeMet::No { policy_id: p, .. }) => match policy_id {
+                Some(id) if id != p => Met::Yes,
+                _ => Met::No,
+            },
             Some(CanBeMet::Unknown { .. }) => Met::Unknown,
             _ => Met::Yes,
         }
