@@ -3,8 +3,11 @@
 //! each group explained by a row of the cause table ([`crate::causes`]), and the headline
 //! "ready to enforce: yes/no" with its counts.
 //!
-//! Only the report-only results `reportOnlyFailure` (would block) and `reportOnlyInterrupted`
-//! (would challenge) count. A snapshot whose results hold `unknownFutureValue` is refused by
+//! A sign-in counts when [`standing`] says so, from the log's report-only result and the
+//! replay's can-be-met: `reportOnlyFailure` is blocked; `reportOnlyInterrupted` is prompted when
+//! the requirement can be met, blocked (a lock-out) when it cannot, and can't tell when the
+//! replay could not decide; `reportOnlySuccess` or `reportOnlyNotApplied` against a replay that
+//! says the requirement cannot be met is can't tell (the two sources disagree). A snapshot whose results hold `unknownFutureValue` is refused by
 //! name: Graph returns the report-only results only with the request header
 //! `Prefer: include-unknown-enum-members`.
 //!
@@ -30,7 +33,127 @@ pub const DEFAULT_SETTINGS: &str = include_str!("../data/rehearsal.json");
 // doc: /microsoftgraph/microsoft-graph-docs-contrib | appliedConditionalAccessPolicy resource type result enum values reportOnlySuccess reportOnlyFailure reportOnlyNotApplied reportOnlyInterrupted Prefer include-unknown-enum-members header | result is one of success, failure, notApplied, notEnabled, unknown, unknownFutureValue, reportOnlySuccess, reportOnlyFailure, reportOnlyNotApplied, reportOnlyInterrupted; the four reportOnly values come back only with the Prefer: include-unknown-enum-members request header
 pub const WOULD_BLOCK: &str = "reportOnlyFailure";
 pub const WOULD_CHALLENGE: &str = "reportOnlyInterrupted";
+pub const REPORT_ONLY_SUCCESS: &str = "reportOnlySuccess";
+pub const REPORT_ONLY_NOT_APPLIED: &str = "reportOnlyNotApplied";
 const UNKNOWN_FUTURE_VALUE: &str = "unknownFutureValue";
+
+/// A report-only policy's result for one sign-in, as the log says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogResult {
+    /// `reportOnlyNotApplied`: the policy did not apply to this sign-in.
+    NotApplied,
+    /// `reportOnlySuccess`: the policy applied and the sign-in met it.
+    Success,
+    /// `reportOnlyInterrupted`: the policy applied and would have asked for more (MFA or a
+    /// device check).
+    Interrupted,
+    /// `reportOnlyFailure`: the policy applied and would have blocked.
+    Failure,
+}
+
+impl LogResult {
+    /// The report-only result a log value names; `None` for every other value.
+    pub fn parse(result: &str) -> Option<LogResult> {
+        match result {
+            WOULD_BLOCK => Some(LogResult::Failure),
+            WOULD_CHALLENGE => Some(LogResult::Interrupted),
+            REPORT_ONLY_SUCCESS => Some(LogResult::Success),
+            REPORT_ONLY_NOT_APPLIED => Some(LogResult::NotApplied),
+            _ => None,
+        }
+    }
+}
+
+/// The replay's verdict on whether the sign-in can meet the policy's requirement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Met {
+    /// It can (or there is nothing to meet).
+    Yes,
+    /// The replay could not decide.
+    Unknown,
+    /// It cannot: a control the policy requires is one this sign-in can never satisfy.
+    No,
+}
+
+impl Met {
+    /// The replay's verdict for one policy from the combined can-be-met of a sign-in: `No` when
+    /// the replay names this policy as the one whose control cannot be met, `Unknown` when the
+    /// replay could not decide, else `Yes` (a `No` naming another policy is that policy's).
+    pub fn for_policy(policy_id: &str, can_be_met: &Option<crate::signin::CanBeMet>) -> Met {
+        Met::of(can_be_met, Some(policy_id))
+    }
+
+    /// The replay's verdict for the whole sign-in (every applied policy together).
+    pub fn of(can_be_met: &Option<crate::signin::CanBeMet>, policy_id: Option<&str>) -> Met {
+        use crate::signin::CanBeMet;
+        match can_be_met {
+            Some(CanBeMet::No { policy_id: p, .. }) => match policy_id {
+                Some(id) if id != p => Met::Yes,
+                _ => Met::No,
+            },
+            Some(CanBeMet::Unknown { .. }) => Met::Unknown,
+            _ => Met::Yes,
+        }
+    }
+}
+
+/// What happens to the sign-ins of a group when the policy is enforced. Decided ONCE, by
+/// [`standing`], from the log result and the replay's can-be-met; every tab reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Standing {
+    /// The sign-in would not get in: the log says blocked, or the log says asked for more and
+    /// the replay says the requirement cannot be met (a lock-out).
+    Blocked,
+    /// The sign-in would be asked for MFA or a device check it can meet.
+    Prompted,
+    /// Neither can be said: the replay could not decide, or the log and the replay disagree.
+    CantTell { reason: String },
+}
+
+impl Standing {
+    /// The worst of two: blocked, then can't tell, then prompted.
+    fn rank(&self) -> u8 {
+        match self {
+            Standing::Blocked => 0,
+            Standing::CantTell { .. } => 1,
+            Standing::Prompted => 2,
+        }
+    }
+
+    pub fn word(&self) -> &'static str {
+        match self {
+            Standing::Blocked => "blocked",
+            Standing::Prompted => "prompted",
+            Standing::CantTell { .. } => "can't tell",
+        }
+    }
+}
+
+pub const DISAGREE_REASON: &str = "the log and the replay disagree: the log says this sign-in \
+    would pass, the replay says the requirement cannot be met";
+pub const UNDECIDED_REASON: &str = "the log says this sign-in would be asked for more, and \
+    whether it can meet the requirement could not be decided";
+
+/// THE classifier: one sign-in under one report-only policy, from the log's result and the
+/// replay's can-be-met. `None` means the sign-in is not counted (it passes, or the policy did
+/// not apply, and the replay agrees). Unknown is never prompted and never green.
+pub fn standing(log: LogResult, met: Met) -> Option<Standing> {
+    match (log, met) {
+        (LogResult::Failure, _) => Some(Standing::Blocked),
+        (LogResult::Interrupted, Met::No) => Some(Standing::Blocked),
+        (LogResult::Interrupted, Met::Yes) => Some(Standing::Prompted),
+        (LogResult::Interrupted, Met::Unknown) => Some(Standing::CantTell {
+            reason: UNDECIDED_REASON.into(),
+        }),
+        (LogResult::Success | LogResult::NotApplied, Met::No) => Some(Standing::CantTell {
+            reason: DISAGREE_REASON.into(),
+        }),
+        (LogResult::Success | LogResult::NotApplied, Met::Yes | Met::Unknown) => None,
+    }
+}
 
 /// The window and the minimum days (`data/rehearsal.json`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,11 +369,36 @@ impl Explanation {
 pub struct Group {
     pub key: GroupKey,
     pub sign_ins: usize,
+    /// Sign-ins the LOG says would be blocked (`reportOnlyFailure`).
     pub would_block: usize,
+    /// Sign-ins the LOG says would be asked for more (`reportOnlyInterrupted`).
     pub would_challenge: usize,
+    /// The replay's can-be-met for this policy, worst over the group's sign-ins.
+    #[serde(default = "met_default")]
+    pub can_be_met: Met,
+    /// The standing of the group: the worst over its sign-ins of [`standing`].
+    #[serde(default = "standing_default")]
+    pub standing: Standing,
+    /// Sign-ins by standing. These, not the log counts, are what every tab shows.
+    #[serde(default)]
+    pub blocked: usize,
+    #[serde(default)]
+    pub prompted: usize,
+    #[serde(default)]
+    pub cant_tell: usize,
     pub first_seen: String,
     pub last_seen: String,
     pub explanation: Explanation,
+}
+
+fn met_default() -> Met {
+    Met::Unknown
+}
+
+fn standing_default() -> Standing {
+    Standing::CantTell {
+        reason: "this report predates the standing".into(),
+    }
 }
 
 /// One report-only policy, with its group count.
@@ -262,8 +410,16 @@ pub struct PolicyLine {
     /// Whether the policies read lists it as report-only now.
     pub listed: bool,
     pub groups: usize,
+    /// The log's counts.
     pub would_block: usize,
     pub would_challenge: usize,
+    /// The standing counts.
+    #[serde(default)]
+    pub blocked: usize,
+    #[serde(default)]
+    pub prompted: usize,
+    #[serde(default)]
+    pub cant_tell: usize,
 }
 
 /// The headline.
@@ -298,6 +454,9 @@ pub struct Readiness {
     pub unexplained_or_ambiguous: usize,
     pub fix_first: usize,
     pub intended: usize,
+    /// Groups with a can't-tell sign-in: the verdict stays "no" while there is one.
+    #[serde(default)]
+    pub cant_tell: usize,
     pub sign_ins_read: ReadStatus,
 }
 
@@ -446,6 +605,11 @@ struct Tally {
     sign_ins: usize,
     would_block: usize,
     would_challenge: usize,
+    met: Met,
+    standing: Standing,
+    blocked: usize,
+    prompted: usize,
+    cant_tell: usize,
     first_seen: String,
     last_seen: String,
 }
@@ -491,16 +655,26 @@ pub fn rehearsal(
                 sign_in_id: text(s, "id").unwrap_or_default(),
             });
         }
+        // The replay of this sign-in with every report-only policy on: the one source of
+        // "can be met". A sign-in the replay cannot read has no verdict (unknown).
+        let with_on_met = crate::paths::sign_in_endings(s, policies, catalog)
+            .map(|(_, (_, can_be_met))| can_be_met);
         let mut counted_here = false;
         for a in applied {
             let result = a.get("result").and_then(Value::as_str).unwrap_or("");
-            // Only the two report-only results that would have stopped or challenged the
-            // sign-in count; reportOnlySuccess and reportOnlyNotApplied do not.
-            if result != WOULD_BLOCK && result != WOULD_CHALLENGE {
+            let Some(log) = LogResult::parse(result) else {
                 continue;
-            }
-            counted_here = true;
+            };
             let policy_id = text(a, "id").unwrap_or_default();
+            let met = match &with_on_met {
+                Some(c) => Met::for_policy(&policy_id, c),
+                None => Met::Unknown,
+            };
+            // The classifier decides whether this sign-in counts, and as what.
+            let Some(st) = standing(log, met) else {
+                continue;
+            };
+            counted_here = true;
             let policy_name = listed
                 .get(&policy_id)
                 .cloned()
@@ -538,14 +712,29 @@ pub fn rehearsal(
                 sign_ins: 0,
                 would_block: 0,
                 would_challenge: 0,
+                met,
+                standing: st.clone(),
+                blocked: 0,
+                prompted: 0,
+                cant_tell: 0,
                 first_seen: when.clone(),
                 last_seen: when.clone(),
             });
             t.sign_ins += 1;
-            if result == WOULD_BLOCK {
-                t.would_block += 1;
-            } else {
-                t.would_challenge += 1;
+            match log {
+                LogResult::Failure => t.would_block += 1,
+                LogResult::Interrupted => t.would_challenge += 1,
+                _ => {}
+            }
+            match &st {
+                Standing::Blocked => t.blocked += 1,
+                Standing::Prompted => t.prompted += 1,
+                Standing::CantTell { .. } => t.cant_tell += 1,
+            }
+            // The group carries the worst verdict and the worst standing of its sign-ins.
+            t.met = t.met.max(met);
+            if st.rank() < t.standing.rank() {
+                t.standing = st;
             }
             if when < t.first_seen {
                 t.first_seen = when.clone();
@@ -568,6 +757,11 @@ pub fn rehearsal(
                 sign_ins: t.sign_ins,
                 would_block: t.would_block,
                 would_challenge: t.would_challenge,
+                can_be_met: t.met,
+                standing: t.standing,
+                blocked: t.blocked,
+                prompted: t.prompted,
+                cant_tell: t.cant_tell,
                 first_seen: t.first_seen,
                 last_seen: t.last_seen,
                 explanation,
@@ -592,6 +786,9 @@ pub fn rehearsal(
                 groups: mine.len(),
                 would_block: mine.iter().map(|g| g.would_block).sum(),
                 would_challenge: mine.iter().map(|g| g.would_challenge).sum(),
+                blocked: mine.iter().map(|g| g.blocked).sum(),
+                prompted: mine.iter().map(|g| g.prompted).sum(),
+                cant_tell: mine.iter().map(|g| g.cant_tell).sum(),
                 id,
             }
         })
@@ -609,10 +806,16 @@ pub fn rehearsal(
             Explanation::Cause(_) => intended += 1,
         }
     }
+    // A can't-tell group keeps the verdict at "no": nobody falls silently outside N and P.
+    let cant_tell = groups.iter().filter(|g| g.cant_tell > 0).count();
     let days = days_of_data(sign_ins);
     let verdict = if sign_ins_read != ReadStatus::Complete {
         Verdict::NotDecided
-    } else if days >= minimum_days && unexplained_or_ambiguous == 0 && fix_first == 0 {
+    } else if days >= minimum_days
+        && unexplained_or_ambiguous == 0
+        && fix_first == 0
+        && cant_tell == 0
+    {
         Verdict::Yes
     } else {
         Verdict::No
@@ -627,6 +830,7 @@ pub fn rehearsal(
             unexplained_or_ambiguous,
             fix_first,
             intended,
+            cant_tell,
             sign_ins_read,
         },
         sign_ins: sign_ins.len(),

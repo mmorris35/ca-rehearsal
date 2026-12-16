@@ -10,7 +10,7 @@
 //! [`combine_results`], the same combination the coverage traces use.
 
 use crate::policy::{Policy, PolicyState};
-use crate::rehearsal::{Column, FieldTable};
+use crate::rehearsal::{standing, Column, FieldTable, LogResult, Met, Standing};
 use crate::signin::{
     combine_results, demand, CanBeMet, DeviceState, Outcome, PolicyResult, SignInCase, Via,
 };
@@ -60,6 +60,12 @@ pub struct EndingPart {
     pub outcome: Outcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_be_met: Option<CanBeMet>,
+    /// The with-on ending's standing from the one classifier ([`crate::rehearsal::standing`]):
+    /// the worst report-only log result of the sign-in against the replay's can-be-met. `None`
+    /// for today's ending, and for a with-on ending the classifier does not count (the sign-in
+    /// passes, or no report-only policy applied).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<Standing>,
     pub sign_ins: usize,
     /// Empty when the path has one ending.
     pub when: String,
@@ -83,17 +89,31 @@ impl ObservedPath {
     }
 }
 
-fn ending_keys(parts: &[EndingPart]) -> Vec<(String, u8, usize)> {
+fn ending_keys(parts: &[EndingPart]) -> Vec<(String, u8, Option<&'static str>, usize)> {
     parts
         .iter()
         .map(|p| {
             (
                 serde_json::to_string(&p.outcome).unwrap_or_default(),
                 met_class(&p.can_be_met),
+                p.standing.as_ref().map(Standing::word),
                 p.sign_ins,
             )
         })
         .collect()
+}
+
+/// The standing of one logged sign-in with the report-only policies on: the worst report-only
+/// result the log holds for it, against the replay's can-be-met of the with-on ending. `None`
+/// when no report-only policy applied, or the classifier does not count it.
+pub fn with_on_standing(s: &Value, with_on: &PathOutcome) -> Option<Standing> {
+    let worst = s
+        .get("appliedConditionalAccessPolicies")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|a| LogResult::parse(a.get("result").and_then(Value::as_str).unwrap_or("")))
+        .max()?;
+    standing(worst, Met::of(&with_on.1, None))
 }
 
 /// The matcher's results for one logged sign-in: the case, the results of the policies that
@@ -246,11 +266,13 @@ pub fn observed_paths(
     catalog: &StrengthCatalog,
     fields: &FieldTable,
 ) -> Vec<ObservedPath> {
-    let mut by_key: BTreeMap<PathKey, Vec<(Deciders, PathOutcome, PathOutcome)>> = BTreeMap::new();
+    type Seen = (Deciders, PathOutcome, PathOutcome, Option<Standing>);
+    let mut by_key: BTreeMap<PathKey, Vec<Seen>> = BTreeMap::new();
     for s in sign_ins {
         let Some((today, with_on)) = sign_in_endings(s, policies, catalog) else {
             continue;
         };
+        let st = with_on_standing(s, &with_on);
         let device = s.get("deviceDetail");
         let key = PathKey {
             user_id: text(s, "userId").unwrap_or_default(),
@@ -265,27 +287,32 @@ pub fn observed_paths(
         by_key
             .entry(key)
             .or_default()
-            .push((deciders(s, fields), today, with_on));
+            .push((deciders(s, fields), today, with_on, st));
     }
     by_key
         .into_iter()
         .map(|(key, list)| ObservedPath {
             key,
             sign_ins: list.len(),
-            today: parts(list.iter().map(|(d, t, _)| (d, t))),
-            with_on: parts(list.iter().map(|(d, _, w)| (d, w))),
+            today: parts(list.iter().map(|(d, t, _, _)| (d, t, &None))),
+            with_on: parts(list.iter().map(|(d, _, w, st)| (d, w, st))),
         })
         .collect()
 }
 
 /// The ending parts of one path: one per distinct ending, in the order first seen, each with
 /// its count; when there are two or more, each says which deciding fields set it apart.
-fn parts<'a>(list: impl Iterator<Item = (&'a Deciders, &'a PathOutcome)>) -> Vec<EndingPart> {
-    let mut groups: Vec<(&PathOutcome, Vec<&Deciders>)> = Vec::new();
-    for (d, e) in list {
-        match groups.iter_mut().find(|(g, _)| same_ending(g, e)) {
+fn parts<'a>(
+    list: impl Iterator<Item = (&'a Deciders, &'a PathOutcome, &'a Option<Standing>)>,
+) -> Vec<EndingPart> {
+    type Bucket<'a> = ((&'a PathOutcome, &'a Option<Standing>), Vec<&'a Deciders>);
+    let mut groups: Vec<Bucket> = Vec::new();
+    for (d, e, st) in list {
+        match groups.iter_mut().find(|((g, gs), _)| {
+            same_ending(g, e) && gs.as_ref().map(Standing::word) == st.as_ref().map(Standing::word)
+        }) {
             Some((_, ds)) => ds.push(d),
-            None => groups.push((e, vec![d])),
+            None => groups.push(((e, st), vec![d])),
         }
     }
     let mixed = groups.len() > 1;
@@ -295,9 +322,10 @@ fn parts<'a>(list: impl Iterator<Item = (&'a Deciders, &'a PathOutcome)>) -> Vec
         .collect();
     groups
         .iter()
-        .map(|(e, ds)| EndingPart {
+        .map(|((e, st), ds)| EndingPart {
             outcome: e.0.clone(),
             can_be_met: e.1.clone(),
+            standing: (*st).clone(),
             sign_ins: ds.len(),
             when: if mixed {
                 when_words(ds, &all)

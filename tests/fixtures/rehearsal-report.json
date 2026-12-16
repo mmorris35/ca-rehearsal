@@ -8,6 +8,7 @@
     "unexplainedOrAmbiguous": 1,
     "fixFirst": 3,
     "intended": 3,
+    "cantTell": 0,
     "signInsRead": "complete"
   },
   "signIns": 13,
@@ -20,7 +21,10 @@
       "listed": true,
       "groups": 3,
       "wouldBlock": 4,
-      "wouldChallenge": 0
+      "wouldChallenge": 0,
+      "blocked": 4,
+      "prompted": 0,
+      "cantTell": 0
     },
     {
       "id": "00000000-0000-4000-8000-0000000000f03",
@@ -28,7 +32,10 @@
       "listed": true,
       "groups": 4,
       "wouldBlock": 3,
-      "wouldChallenge": 1
+      "wouldChallenge": 1,
+      "blocked": 4,
+      "prompted": 0,
+      "cantTell": 0
     },
     {
       "id": "00000000-0000-4000-8000-0000000000f04",
@@ -36,7 +43,10 @@
       "listed": true,
       "groups": 0,
       "wouldBlock": 0,
-      "wouldChallenge": 0
+      "wouldChallenge": 0,
+      "blocked": 0,
+      "prompted": 0,
+      "cantTell": 0
     }
   ],
   "groups": [
@@ -68,6 +78,13 @@
       "signIns": 2,
       "wouldBlock": 2,
       "wouldChallenge": 0,
+      "canBeMet": "yes",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 2,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-07T08:00:00Z",
       "lastSeen": "2026-12-09T08:05:00Z",
       "explanation": {
@@ -106,6 +123,13 @@
       "signIns": 1,
       "wouldBlock": 1,
       "wouldChallenge": 0,
+      "canBeMet": "yes",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 1,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-14T12:00:00Z",
       "lastSeen": "2026-12-14T12:00:00Z",
       "explanation": {
@@ -144,6 +168,13 @@
       "signIns": 1,
       "wouldBlock": 1,
       "wouldChallenge": 0,
+      "canBeMet": "yes",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 1,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-11T10:00:00Z",
       "lastSeen": "2026-12-11T10:00:00Z",
       "explanation": {
@@ -182,6 +213,13 @@
       "signIns": 1,
       "wouldBlock": 1,
       "wouldChallenge": 0,
+      "canBeMet": "no",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 1,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-10T09:30:00Z",
       "lastSeen": "2026-12-10T09:30:00Z",
       "explanation": {
@@ -220,6 +258,13 @@
       "signIns": 1,
       "wouldBlock": 1,
       "wouldChallenge": 0,
+      "canBeMet": "no",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 1,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-08T09:00:00Z",
       "lastSeen": "2026-12-08T09:00:00Z",
       "explanation": {
@@ -258,6 +303,13 @@
       "signIns": 1,
       "wouldBlock": 1,
       "wouldChallenge": 0,
+      "canBeMet": "unknown",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 1,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-14T07:00:00Z",
       "lastSeen": "2026-12-14T07:00:00Z",
       "explanation": {
@@ -292,6 +344,13 @@
       "signIns": 1,
       "wouldBlock": 0,
       "wouldChallenge": 1,
+      "canBeMet": "no",
+      "standing": {
+        "kind": "blocked"
+      },
+      "blocked": 1,
+      "prompted": 0,
+      "cantTell": 0,
       "firstSeen": "2026-12-12T11:00:00Z",
       "lastSeen": "2026-12-12T11:00:00Z",
       "explanation": {
@@ -346,6 +405,9 @@
       "withOn": [
         {
           "outcome": "blocked",
+          "standing": {
+            "kind": "blocked"
+          },
           "signIns": 2,
           "when": ""
         }
@@ -372,6 +434,9 @@
       "withOn": [
         {
           "outcome": "blocked",
+          "standing": {
+            "kind": "blocked"
+          },
           "signIns": 1,
           "when": ""
         }
@@ -465,6 +530,9 @@
               }
             }
           },
+          "standing": {
+            "kind": "blocked"
+          },
           "signIns": 2,
           "when": ""
         }
@@ -495,6 +563,9 @@
             "unknown": {
               "path": "case.browser"
             }
+          },
+          "standing": {
+            "kind": "blocked"
           },
           "signIns": 1,
           "when": ""
@@ -534,6 +605,9 @@
                 "deviceState": "managedNotCompliant"
               }
             }
+          },
+          "standing": {
+            "kind": "blocked"
           },
           "signIns": 1,
           "when": ""
@@ -619,6 +693,9 @@
       "withOn": [
         {
           "outcome": "blocked",
+          "standing": {
+            "kind": "blocked"
+          },
           "signIns": 1,
           "when": ""
         }

@@ -1346,6 +1346,12 @@ pub fn fixes_html(v: &overview::FixesView) -> String {
             html_escape(&v.prompt)
         ));
     }
+    if !v.cant_tell.is_empty() {
+        s.push_str(&format!(
+            "<p class=\"lead\" id=\"fx-cant-tell\">{}</p>\n",
+            html_escape(&v.cant_tell)
+        ));
+    }
     for n in &v.notes {
         s.push_str(&format!("<p>{}</p>\n", html_escape(n)));
     }
@@ -1399,6 +1405,7 @@ pub fn fixes_html(v: &overview::FixesView) -> String {
                 "Sign-ins counted".into(),
                 "Would be blocked".into(),
                 "Would be asked for MFA".into(),
+                "Can't tell".into(),
                 "Items above".into(),
             ],
             true,
@@ -1409,8 +1416,9 @@ pub fn fixes_html(v: &overview::FixesView) -> String {
                 &[
                     w.user_name.clone(),
                     w.sign_ins.to_string(),
-                    w.would_block.to_string(),
-                    w.would_challenge.to_string(),
+                    w.blocked.to_string(),
+                    w.prompted.to_string(),
+                    w.cant_tell.to_string(),
                     w.items_text.clone(),
                 ],
                 false,
