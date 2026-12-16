@@ -869,3 +869,41 @@ pub fn overview(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) ->
         pachinko: pachinko(report),
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Checks the tests apply to the written page and to its mutants.
+
+/// The heatmap rows are worst first: no row has a better worst rank than the row before it.
+pub fn rows_worst_first(hm: &Heatmap) -> Result<(), String> {
+    for pair in hm.rows.windows(2) {
+        if pair[1].worst_rank < pair[0].worst_rank {
+            return Err(format!(
+                "row {} (rank {}) comes after row {} (rank {})",
+                pair[1].user, pair[1].worst_rank, pair[0].user, pair[0].worst_rank
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A board shows one peg per policy the trace considered (every one that is not disabled).
+pub fn board_count_check(board: &Board, trace: &Trace) -> Result<(), String> {
+    let considered = trace
+        .policies
+        .iter()
+        .filter(|p| !matches!(p.result, TraceResult::Disabled))
+        .count();
+    if board.pegs.len() != considered {
+        return Err(format!(
+            "the board shows {} pegs for {} considered policies",
+            board.pegs.len(),
+            considered
+        ));
+    }
+    for p in &trace.policies {
+        if !matches!(p.result, TraceResult::Disabled) && !board.pegs.iter().any(|g| g.id == p.id) {
+            return Err(format!("policy {} has no peg", p.id));
+        }
+    }
+    Ok(())
+}
