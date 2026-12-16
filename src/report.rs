@@ -413,7 +413,7 @@ body{background:#ffffff}\
 .board .peg-passes{fill:#ffffff;stroke:#5b5b5b}.board .peg-undecided{fill:#5b5b5b;stroke:#5b5b5b;stroke-dasharray:3 2}\
 .board .pegsym{font-weight:bold;fill:#ffffff}.board .pegsym-passes{fill:#1b1b1b}\
 .board .pname{font-weight:bold;fill:#1b1b1b}.board .preason{fill:#444;font-size:12px}\
-.board .ehead{font-size:12px;fill:#444}.board .etext{font-weight:bold;fill:#ffffff}\
+.board .ehead{font-size:12px;fill:#444}.board .etext{font-weight:bold;fill:#ffffff}.board .esub{font-weight:normal;font-size:12px}\
 .board .differs{font-weight:bold;fill:#9b1c1c}.pick-row label{margin-right:1em}\
 #p-caption{font-weight:bold;margin:0.4em 0 0}";
 
@@ -1445,7 +1445,7 @@ const PEG_TOP: usize = 64;
 pub fn board_svg(b: &Board) -> String {
     let n = b.pegs.len();
     let endings_y = PEG_TOP + n * PEG_STEP + 6;
-    let h = endings_y + 100;
+    let h = endings_y + 108;
     let mut s = format!(
         "<svg viewBox=\"0 0 {BOARD_W} {h}\" width=\"{BOARD_W}\" \
          height=\"{h}\" role=\"img\" aria-label=\"{}\">\n",
@@ -1500,38 +1500,45 @@ pub fn board_svg(b: &Board) -> String {
         ),
     ];
     for (x, head, e) in boxes {
+        // Line one: the symbol and the outcome; line two: the rest (the cannot-be-met phrase or
+        // the not-evaluated detail), so nothing is cut short.
+        let (first, second) = e.text.split_once(": ").unwrap_or((&e.text, ""));
         s.push_str(&format!(
             "<g><title>{}</title><text class=\"ehead\" x=\"{x}\" y=\"{}\">{}</text>\
-             <rect class=\"oc-{}\" x=\"{x}\" y=\"{}\" width=\"330\" height=\"44\" rx=\"6\"/>\
-             <text class=\"etext\" x=\"{}\" y=\"{}\">{} {}</text></g>\n",
+             <rect class=\"oc-{}\" x=\"{x}\" y=\"{}\" width=\"330\" height=\"52\" rx=\"6\"/>\
+             <text class=\"etext\" x=\"{}\" y=\"{}\">{} {}</text>\
+             <text class=\"etext esub\" x=\"{}\" y=\"{}\">{}</text></g>\n",
             html_escape(&e.text),
             endings_y + 14,
             html_escape(head),
             e.key,
             endings_y + 22,
             x + 12,
-            endings_y + 49,
+            endings_y + 42,
             html_escape(e.symbol),
-            html_escape(&cut(&e.text, 40)),
+            html_escape(&cut(first, 42)),
+            x + 12,
+            endings_y + 62,
+            html_escape(&cut(second, 54)),
         ));
     }
     if b.differs {
         s.push_str(&format!(
             "<text class=\"differs\" x=\"40\" y=\"{}\">Turning the report-only policies on \
              changes the outcome.</text>\n",
-            endings_y + 88
+            endings_y + 96
         ));
     } else {
         s.push_str(&format!(
             "<text class=\"preason\" x=\"40\" y=\"{}\">The report-only policies would not change \
              the outcome.</text>\n",
-            endings_y + 88
+            endings_y + 96
         ));
     }
     if b.disabled > 0 {
         s.push_str(&format!(
             "<text class=\"preason\" x=\"400\" y=\"{}\">{} disabled, not shown</text>\n",
-            endings_y + 88,
+            endings_y + 96,
             html_escape(&format!(
                 "{} {}",
                 b.disabled,

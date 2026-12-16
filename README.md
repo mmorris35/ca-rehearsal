@@ -233,6 +233,28 @@ the page's script filters, sorts and expands those rows and never derives a valu
 Content-Security-Policy pins the one inline script and the one inline style by hash. With
 scripts off, the static tables still render, and the CSV files hold every row.
 
+The page opens with an **overview** meant to be read in a minute, above the tables:
+
+- **Ready to enforce?** One large yes, no or not decided, then the counts as sentences: how
+  many days of sign-ins there are against the minimum, how many groups have no single cause,
+  how many need a fix first, and how many are the blocks and challenges you intended.
+- **Who would be blocked, and how to fix it**: one card per account that a report-only policy
+  would have blocked or challenged, the most affected first. Each line is one app on one kind
+  of device, with the policy, how often it would block or challenge, the cause and the fix from
+  `data/causes.toml`.
+- **Coverage by account and kind of sign-in**: a heatmap of enabled accounts (rows) against
+  kinds of sign-in (columns: device state and client kind). Each cell is the weakest at-rest
+  outcome over that column's cases, coloured and labelled; a legend sits above it. "Required,
+  but this case cannot meet it" and "nothing required" are the loudest, and the weakest rows
+  come first. Click a cell (or press Enter on it) to open its Pachinko board.
+- **Pachinko**: pick an account and a case. The sign-in drops down a rail through one peg per
+  policy, on or report-only, each marked applies, does not apply or not evaluated with the
+  reason. It lands in two endings: the outcome as enforced today, and the outcome if the
+  report-only policies were turned on. Every board is drawn by the library; the page embeds
+  the weakest 400 at most and says how many it holds. With scripts off, the weakest board shows.
+
+Below the overview, the tables:
+
 - **Headline and counts**: the readiness verdict as the command line prints it, the days of data,
   and the groups by explanation (unexplained or ambiguous, fix-first, intended).
 - **Report-only policies**: one line per policy, with its groups and would-block and
