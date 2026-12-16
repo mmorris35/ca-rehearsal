@@ -130,6 +130,48 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   assert.deepEqual(sortedShown.map((s) => s.toLowerCase()), expectedSorted.map((s) => s.toLowerCase()));
   ok("outcomes sort by the outcome column");
 
+  // ---- The overview: the headline card, the legend, the heatmap rows and the Pachinko boards,
+  // every count against the overview the library embedded.
+  const ov = cov.overview;
+  assert.equal((await page.locator("#ov-headline .big").textContent()).trim(), `${ov.headline.symbol} ${ov.headline.big}`);
+  assert.equal(await page.locator("#ov-headline p").count(), 1 + ov.headline.sentences.length);
+  assert.equal(await page.locator("#ov-users article.card").count(), ov.users.length);
+  assert.equal(await page.locator("#ov-heatmap ul.legend li").count(), ov.heatmap.legend.length);
+  assert.equal(await page.locator("#heatmap tbody tr").count(), ov.heatmap.rows.length);
+  assert.equal(await page.locator("#heatmap tbody tr:first-child td.oc").count(), ov.heatmap.groups.length);
+  const firstCells = await page.locator("#heatmap tbody tr:first-child td.oc").allTextContents();
+  assert.deepEqual(firstCells.map((t) => t.trim()), ov.heatmap.rows[0].cells.map((c) => `${c.symbol} ${c.short}`));
+  ok(`overview renders: headline, ${ov.users.length} user cards, legend of ${ov.heatmap.legend.length}, heatmap ${ov.heatmap.rows.length} x ${ov.heatmap.groups.length}`);
+
+  // The worst board is visible first; the count line names the embedded boards.
+  const visibleBoards = () => page.locator("#boards .board:not([hidden])").evaluateAll((els) => els.map((e) => e.id));
+  assert.deepEqual(await visibleBoards(), ["board-0"]);
+  assert.equal(await page.locator("#boards .board").count(), ov.pachinko.boardsEmbedded);
+  assert.ok((await page.locator("#p-count").textContent()).startsWith(`${ov.pachinko.boardsEmbedded} of ${ov.pachinko.boardsTotal} boards embedded`));
+  // Select another account and case: the board for that row's trace is the one shown.
+  const other = cov.outcomes.find((r) => r.board !== "" && r.board !== "0") || cov.outcomes.find((r) => r.board !== "");
+  await page.selectOption("#p-user", { value: other.userId });
+  await page.selectOption("#p-case", { value: `${other.caseId}|${other.row}` });
+  assert.deepEqual(await visibleBoards(), [`board-${other.board}`]);
+  const caption = await page.locator("#p-caption").textContent();
+  assert.ok(caption.includes(other.caseId), caption);
+  const endings = await page.locator(`#board-${other.board} text.etext:not(.esub)`).allTextContents();
+  assert.equal(endings.length, 2);
+  const board = ov.pachinko.boards[Number(other.board)];
+  assert.ok(endings[0].startsWith(board.enforced.symbol), endings[0]);
+  assert.ok(endings[1].startsWith(board.withReportOnly.symbol), endings[1]);
+  assert.equal(await page.locator(`#board-${other.board} circle.peg`).count(), board.pegs.length);
+  ok(`selecting an account and case redraws the Pachinko board (board ${other.board}, ${board.pegs.length} pegs, two endings)`);
+  // A heatmap cell click selects its account and worst case.
+  const cell = page.locator("#heatmap tbody tr:last-child td.oc").first();
+  const cellUser = await cell.getAttribute("data-user"), cellCase = await cell.getAttribute("data-case");
+  await cell.click();
+  assert.equal(await page.locator("#p-user").inputValue(), cellUser);
+  assert.equal(await page.locator("#p-case").inputValue(), `${cellCase}|at rest`);
+  const cellRow = cov.outcomes.find((r) => r.userId === cellUser && r.caseId === cellCase && r.row === "at rest");
+  assert.deepEqual(await visibleBoards(), [`board-${cellRow.board}`]);
+  ok("a heatmap cell click opens that account's board");
+
   await page.close();
 }
 
@@ -148,6 +190,15 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   assert.ok((await page.locator("h2", { hasText: "Policies" }).count()) >= 1);
   assert.equal(await page.locator("table tr").count() > cov.policies.length, true);
   assert.equal(await page.locator("#f-policy option").count(), 1);
+  const ov = cov.overview;
+  assert.equal((await page.locator("#ov-headline .big").textContent()).trim(), `${ov.headline.symbol} ${ov.headline.big}`);
+  assert.equal(await page.locator("#ov-users article.card").count(), ov.users.length);
+  assert.equal(await page.locator("#heatmap tbody tr").count(), ov.heatmap.rows.length);
+  assert.equal(await page.locator("#ov-heatmap ul.legend li").count(), ov.heatmap.legend.length);
+  assert.deepEqual(await page.locator("#boards .board:not([hidden])").evaluateAll((els) => els.map((e) => e.id)), ["board-0"]);
+  assert.equal(await page.locator("#board-0 circle.peg").count(), ov.pachinko.boards[0].pegs.length);
+  assert.equal(await page.locator("#p-caption").textContent(), "");
+  ok(`with scripts off the overview's static parts render (headline, ${ov.users.length} cards, heatmap, legend, the worst board)`);
   ok(`with scripts off the static tables render (${rep ? rep.groups.length + " group rows, the headline, " : ""}the policies); nothing is drawn by script`);
   await context.close();
 }

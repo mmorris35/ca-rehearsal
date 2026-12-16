@@ -383,7 +383,7 @@ pub fn evaluate(
             )),
         }
     }
-    let (outcome, can_be_met, alternative) = combine(&enforced, case, catalog);
+    let (outcome, can_be_met, alternative) = combine(&enforced, case);
     Evaluation {
         policies: enforced
             .into_iter()
@@ -1125,21 +1125,27 @@ struct Grant<'a> {
 }
 
 /// The combined outcome, whether the case can meet it, and (when it can't) the alternative.
-type Combined = (Outcome, Option<CanBeMet>, Option<Alternative>);
+pub type Combined = (Outcome, Option<CanBeMet>, Option<Alternative>);
 
-fn combine(
-    enforced: &[(&Policy, PolicyResult)],
-    case: &SignInCase,
-    catalog: &StrengthCatalog,
-) -> Combined {
+fn combine(enforced: &[(&Policy, PolicyResult)], case: &SignInCase) -> Combined {
+    let results: Vec<(&str, &PolicyResult)> =
+        enforced.iter().map(|(p, r)| (p.id.as_str(), r)).collect();
+    combine_results(&results, case)
+}
+
+/// The combined outcome of already-evaluated policy results, from the grants they carry: the
+/// same combination [`evaluate`] applies, replayed from a trace. A caller that wants to know what
+/// report-only policies would do passes their results alongside the enforced ones. Results are
+/// combined in the given order; pass them sorted by id for the canonical answer.
+pub fn combine_results(results: &[(&str, &PolicyResult)], case: &SignInCase) -> Combined {
     let mut grants: Vec<Grant> = Vec::new();
     let mut blocked = false;
-    for (p, result) in enforced {
+    for (id, result) in results {
         match result {
             PolicyResult::NotEvaluated { condition } => {
                 return (
                     Outcome::NotEvaluated {
-                        policy_id: p.id.clone(),
+                        policy_id: id.to_string(),
                         condition: condition.clone(),
                     },
                     None,
@@ -1147,27 +1153,24 @@ fn combine(
                 )
             }
             PolicyResult::DoesNotApply(_) => {}
-            PolicyResult::Applies { .. } => {
-                let written = demand(p.grant_controls.as_ref(), catalog);
-                match grant_eval(&written) {
-                    GrantEval::Unknown(condition) => {
-                        return (
-                            Outcome::NotEvaluated {
-                                policy_id: p.id.clone(),
-                                condition,
-                            },
-                            None,
-                            None,
-                        )
-                    }
-                    GrantEval::Block => blocked = true,
-                    GrantEval::Alternatives(alternatives) => grants.push(Grant {
-                        id: p.id.as_str(),
-                        alternatives,
-                        demand: written,
-                    }),
+            PolicyResult::Applies { grant, .. } => match grant_eval(grant) {
+                GrantEval::Unknown(condition) => {
+                    return (
+                        Outcome::NotEvaluated {
+                            policy_id: id.to_string(),
+                            condition,
+                        },
+                        None,
+                        None,
+                    )
                 }
-            }
+                GrantEval::Block => blocked = true,
+                GrantEval::Alternatives(alternatives) => grants.push(Grant {
+                    id,
+                    alternatives,
+                    demand: grant.clone(),
+                }),
+            },
         }
     }
     if blocked {

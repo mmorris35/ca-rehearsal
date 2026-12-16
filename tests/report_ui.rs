@@ -389,3 +389,39 @@ fn mutant_script_edit_without_hash_update_is_caught_by_csp_is_pinned() {
         Err("style-src does not pin the written style".into())
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The overview layer's mutants (its view-model tests are in tests/overview.rs).
+
+#[test]
+fn mutant_overview_caption_through_inner_html_is_caught_by_script_is_safe() {
+    let (html, _) = page();
+    let script = inline_script(&html);
+    assert!(script.contains("byId(\"p-caption\").textContent"));
+    let mutant = script.replace(
+        "byId(\"p-caption\").textContent",
+        "byId(\"p-caption\").innerHTML",
+    );
+    assert_ne!(mutant, script);
+    assert_eq!(
+        script_is_safe(&mutant),
+        Err("the script uses innerHTML".into())
+    );
+    // The page hash no longer matches either.
+    let page_mutant = html.replace(script, &mutant);
+    assert!(csp_is_pinned(&page_mutant).is_err());
+}
+
+#[test]
+fn mutant_overview_script_recomputing_an_ending_is_caught_by_script_is_display_only() {
+    let (html, _) = page();
+    let script = inline_script(&html);
+    script_is_display_only(script).unwrap();
+    let mutant = script.replace(
+        "boards.forEach(function (b) { b.hidden = b.id !== id; });",
+        "boards.forEach(function (b) { b.hidden = b.id !== id; });\n      \
+         if (picked && picked.outcome === \"nothing required\") { id = \"board-0\"; }",
+    );
+    assert_ne!(mutant, script);
+    assert!(script_is_display_only(&mutant).is_err());
+}
