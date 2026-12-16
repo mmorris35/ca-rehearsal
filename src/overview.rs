@@ -7,7 +7,7 @@ use crate::coverage::{CoverageReport, OutcomeRow, PairOutcome, Trace, TraceEntry
 use crate::rehearsal::{Explanation, Group, RehearsalReport, Verdict};
 use crate::signin::{combine_results, CanBeMet, Outcome, PolicyResult};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------------------------------------
 // Colours.
@@ -338,6 +338,10 @@ pub struct Overview {
     pub fixes: FixesView,
     /// The Policies tab, one row per report-only policy; empty without a rehearsal.
     pub policies: Vec<PolicyRow>,
+    /// The Before / After tab.
+    pub before_after: BeforeAfter,
+    /// The People tab.
+    pub people: People,
 }
 
 /// How many boards the page embeds at most (worst first); the page prints the cap.
@@ -874,6 +878,8 @@ pub fn overview(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) ->
         pachinko: pachinko(report),
         fixes: fixes_view(report, rehearsal),
         policies: rehearsal.map(policy_rows).unwrap_or_default(),
+        before_after: before_after(report, rehearsal),
+        people: people_view(report, rehearsal),
     }
 }
 
@@ -1436,4 +1442,395 @@ pub fn policy_rows(r: &RehearsalReport) -> Vec<PolicyRow> {
             }
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Before / After tab and the People tab. Both read the rehearsal's observed paths
+// (`paths[]`): one row per distinct person, operating system, app and client, with today's
+// ending and the with-report-only ending. The library writes every sentence, state and order;
+// the page's script only shows, hides and selects the rows and tiles written here.
+
+/// One ending of a path as the page shows it: the colour key, the symbol, the sentence, and the
+/// People tile state (`green`, `yellow`, `red` or `grey`). A mixed path (its sign-ins end
+/// differently) takes the worst part's colour and says "mixed" with every part's count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathEnding {
+    pub key: &'static str,
+    pub symbol: &'static str,
+    pub state: &'static str,
+    pub mixed: bool,
+    pub text: String,
+}
+
+/// One row of the Before / After table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRow {
+    pub user_id: String,
+    pub user_name: String,
+    pub app_name: String,
+    pub device_text: String,
+    pub sign_ins: usize,
+    pub today: PathEnding,
+    pub with_on: PathEnding,
+    pub changed: bool,
+    /// The fix from the Details tables' matching pattern; "needs a look"; or empty.
+    pub fix: String,
+}
+
+/// The Before / After tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeforeAfter {
+    pub summary: String,
+    /// Changed rows first, then the rows that do not change; within each, by person, app, device.
+    pub rows: Vec<PathRow>,
+    pub changed_rows: usize,
+    pub changed_people: usize,
+    pub lock_outs: usize,
+    pub no_change_rows: usize,
+    pub no_change_people: usize,
+    pub no_change_text: String,
+    /// Every person with a row, for the filter: (id, name).
+    pub people: Vec<(String, String)>,
+    pub not_seen_text: String,
+}
+
+/// One tile of a person's view: one observed device and app path, today and with report-only on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonTile {
+    pub title: String,
+    pub sign_ins: usize,
+    pub today: PathEnding,
+    pub with_on: PathEnding,
+    pub fix: String,
+}
+
+/// One person in the People tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonView {
+    pub user_id: String,
+    pub user_name: String,
+    pub tiles: Vec<PersonTile>,
+    /// The sentence shown instead of tiles when the person has no sign-ins in the window.
+    pub none_text: String,
+}
+
+/// The People tab: every enabled account and everyone with a sign-in, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct People {
+    pub persons: Vec<PersonView>,
+}
+
+/// The state and colour of one ending part: green signs in fine (nothing asked), yellow MFA or
+/// a device prompt, red blocked or cannot be met, grey can't tell. Unknown is never green.
+fn part_state(p: &crate::paths::EndingPart) -> (&'static str, &'static Swatch, String) {
+    let pair = PairOutcome::from(p.outcome.clone());
+    let e = ending(&pair, &p.can_be_met);
+    let state = if matches!(p.can_be_met, Some(CanBeMet::No { .. })) {
+        "red"
+    } else if matches!(p.can_be_met, Some(CanBeMet::Unknown { .. })) {
+        "grey"
+    } else {
+        match p.outcome {
+            Outcome::Blocked => "red",
+            Outcome::NothingRequired => "green",
+            Outcome::MfaOnly | Outcome::DeviceOnly | Outcome::MfaPlusDevice => "yellow",
+            Outcome::NotEvaluated { .. } => "grey",
+        }
+    };
+    let text = match (&p.outcome, &p.can_be_met) {
+        (_, Some(CanBeMet::No { .. })) => format!("blocked in effect: {}", e.text),
+        (_, Some(CanBeMet::Unknown { path })) => format!(
+            "can't tell: {}, but whether this sign-in can meet it depends on {path}, which \
+             the tool could not decide",
+            e.text
+        ),
+        (Outcome::Blocked, _) => "blocked".to_string(),
+        (Outcome::NothingRequired, _) => "signs in with nothing asked".to_string(),
+        (Outcome::MfaOnly, _) => "asked for MFA, then signs in".to_string(),
+        (Outcome::DeviceOnly, _) => "needs the device check, then signs in".to_string(),
+        (Outcome::MfaPlusDevice, _) => "asked for MFA and the device check, then signs in".into(),
+        (
+            Outcome::NotEvaluated {
+                policy_id,
+                condition,
+            },
+            _,
+        ) => {
+            format!("can't tell: depends on policy {policy_id}, {condition}, which the tool could not decide")
+        }
+    };
+    // A can't-tell ending wears the undecided swatch, whatever outcome it would otherwise have.
+    let sw = if state == "grey" {
+        swatch("notEvaluated")
+    } else {
+        swatch(e.key)
+    };
+    (state, sw, text)
+}
+
+fn state_rank(s: &str) -> u8 {
+    match s {
+        "red" => 0,
+        "grey" => 1,
+        "yellow" => 2,
+        _ => 3,
+    }
+}
+
+/// The page's ending for a path's parts: one part gives its sentence; several give "mixed" with
+/// the count and the deciding words of each, coloured by the worst part.
+pub fn path_ending(parts: &[crate::paths::EndingPart]) -> PathEnding {
+    let states: Vec<(&'static str, &'static Swatch, String)> =
+        parts.iter().map(part_state).collect();
+    let worst = states
+        .iter()
+        .min_by_key(|(s, _, _)| state_rank(s))
+        .expect("a path has at least one sign-in");
+    if parts.len() == 1 {
+        return PathEnding {
+            key: worst.1.key,
+            symbol: worst.1.symbol,
+            state: worst.0,
+            mixed: false,
+            text: worst.2.clone(),
+        };
+    }
+    // Worst first, so the sentence leads with what matters.
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by_key(|&i| state_rank(states[i].0));
+    let text = order
+        .iter()
+        .map(|&i| (&parts[i], &states[i]))
+        .map(|(p, (_, _, t))| {
+            format!(
+                "{} for {} {}",
+                t,
+                plural(p.sign_ins, "sign-in", "sign-ins"),
+                p.when
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    PathEnding {
+        key: worst.1.key,
+        symbol: worst.1.symbol,
+        state: worst.0,
+        mixed: true,
+        text: format!("mixed: {text}"),
+    }
+}
+
+fn path_device_text(k: &crate::paths::PathKey) -> String {
+    format!(
+        "{}, {}",
+        k.operating_system.as_deref().unwrap_or("unknown device"),
+        k.client_app_used.as_deref().unwrap_or("unknown client")
+    )
+}
+
+/// The fix for a path from the Details tables' patterns (`groups[]`) with the same person,
+/// app, client and operating system: the cause row's fix; "needs a look" for an unexplained or
+/// ambiguous pattern; empty when no pattern would block or challenge the path.
+fn path_fix(k: &crate::paths::PathKey, r: &RehearsalReport) -> String {
+    let mine: Vec<&Group> = r
+        .groups
+        .iter()
+        .filter(|g| {
+            g.key.user_id == k.user_id
+                && g.key.app_id == k.app_id
+                && g.key.client_app_used == k.client_app_used
+                && g.key.device.operating_system == k.operating_system
+        })
+        .collect();
+    let mut fixes: Vec<String> = Vec::new();
+    for g in mine {
+        let f = match &g.explanation {
+            Explanation::Cause(c) => c.fix.clone(),
+            _ => "Needs a look: the tool cannot explain this pattern.".to_string(),
+        };
+        if !fixes.contains(&f) {
+            fixes.push(f);
+        }
+    }
+    fixes.join(" ")
+}
+
+/// The Before / After tab from the rehearsal's observed paths.
+pub fn before_after(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> BeforeAfter {
+    let Some(r) = rehearsal else {
+        return BeforeAfter {
+            summary: "This report was built without sign-ins, so there are no observed paths."
+                .into(),
+            rows: Vec::new(),
+            changed_rows: 0,
+            changed_people: 0,
+            lock_outs: 0,
+            no_change_rows: 0,
+            no_change_people: 0,
+            no_change_text: String::new(),
+            people: Vec::new(),
+            not_seen_text: String::new(),
+        };
+    };
+    let mut rows: Vec<PathRow> = r
+        .paths
+        .iter()
+        .map(|p| PathRow {
+            user_id: p.key.user_id.clone(),
+            user_name: p.key.user_name.clone(),
+            app_name: p.key.app_name.clone(),
+            device_text: path_device_text(&p.key),
+            sign_ins: p.sign_ins,
+            today: path_ending(&p.today),
+            with_on: path_ending(&p.with_on),
+            changed: p.changed(),
+            fix: path_fix(&p.key, r),
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.changed
+            .cmp(&a.changed)
+            .then(a.user_name.cmp(&b.user_name))
+            .then(a.app_name.cmp(&b.app_name))
+            .then(a.device_text.cmp(&b.device_text))
+    });
+    let distinct = |rows: &[&PathRow]| -> usize {
+        rows.iter()
+            .map(|r| r.user_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let changed: Vec<&PathRow> = rows.iter().filter(|r| r.changed).collect();
+    let same: Vec<&PathRow> = rows.iter().filter(|r| !r.changed).collect();
+    let changed_people = distinct(&changed);
+    let no_change_people = distinct(&same);
+    let lock_outs = changed
+        .iter()
+        .filter(|r| r.with_on.state == "red" && r.today.state != "red")
+        .count();
+    let summary = if rows.is_empty() {
+        "No sign-in in the window carried a policy evaluation, so there are no paths to compare."
+            .to_string()
+    } else if changed.is_empty() {
+        format!(
+            "Turning the report-only policies on changes nothing for the {} people seen in the \
+             window ({}).",
+            no_change_people,
+            plural(rows.len(), "sign-in path", "sign-in paths")
+        )
+    } else {
+        format!(
+            "Turning the report-only policies on changes {} for {}; {} a lock-out.",
+            plural(changed.len(), "sign-in path", "sign-in paths"),
+            people(changed_people),
+            match lock_outs {
+                1 => "1 of them becomes".to_string(),
+                n => format!("{n} of them become"),
+            }
+        )
+    };
+    let no_change_text = match same.len() {
+        0 => "Every observed path changes.".to_string(),
+        n => format!(
+            "{} do not change: {} see no change.",
+            plural(n, "path", "paths"),
+            people(no_change_people)
+        ),
+    };
+    let mut people_list: Vec<(String, String)> = rows
+        .iter()
+        .map(|r| (r.user_id.clone(), r.user_name.clone()))
+        .collect();
+    people_list.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    people_list.dedup();
+    let seen: BTreeSet<&str> = rows.iter().map(|r| r.user_id.as_str()).collect();
+    let not_seen = report
+        .users
+        .iter()
+        .filter(|u| u.account_enabled && !seen.contains(u.id.as_str()))
+        .count();
+    let not_seen_text = match not_seen {
+        0 => "Every enabled account signed in during the window.".to_string(),
+        n => format!(
+            "{} had no sign-ins in the window and are not in this table; nothing can be said \
+             about them.",
+            plural(n, "enabled account", "enabled accounts")
+        ),
+    };
+    BeforeAfter {
+        summary,
+        changed_rows: changed.len(),
+        changed_people,
+        lock_outs,
+        no_change_rows: same.len(),
+        no_change_people,
+        no_change_text,
+        people: people_list,
+        not_seen_text,
+        rows,
+    }
+}
+
+/// The People tab: one view per person, with one tile per observed device-and-app path.
+/// Every enabled account is listed; one with no sign-ins says so and shows no tile (never green).
+pub fn people_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> People {
+    let mut persons: BTreeMap<String, PersonView> = BTreeMap::new();
+    for u in report.users.iter().filter(|u| u.account_enabled) {
+        persons.insert(
+            u.id.clone(),
+            PersonView {
+                user_id: u.id.clone(),
+                user_name: u.user_principal_name.clone(),
+                tiles: Vec::new(),
+                none_text: String::new(),
+            },
+        );
+    }
+    if let Some(r) = rehearsal {
+        for p in &r.paths {
+            let v = persons
+                .entry(p.key.user_id.clone())
+                .or_insert_with(|| PersonView {
+                    user_id: p.key.user_id.clone(),
+                    user_name: p.key.user_name.clone(),
+                    tiles: Vec::new(),
+                    none_text: String::new(),
+                });
+            v.tiles.push(PersonTile {
+                title: format!("{}: {}", path_device_text(&p.key), p.key.app_name),
+                sign_ins: p.sign_ins,
+                today: path_ending(&p.today),
+                with_on: path_ending(&p.with_on),
+                fix: path_fix(&p.key, r),
+            });
+        }
+    }
+    let mut list: Vec<PersonView> = persons.into_values().collect();
+    for v in &mut list {
+        v.tiles.sort_by(|a, b| {
+            state_rank(a.with_on.state)
+                .cmp(&state_rank(b.with_on.state))
+                .then(a.title.cmp(&b.title))
+        });
+        if v.tiles.is_empty() {
+            v.none_text = if rehearsal.is_some() {
+                "No sign-ins in the window: nothing can be said about how this person signs in."
+                    .to_string()
+            } else {
+                "This report was built without sign-ins.".to_string()
+            };
+        }
+    }
+    list.sort_by(|a, b| {
+        a.user_name
+            .cmp(&b.user_name)
+            .then(a.user_id.cmp(&b.user_id))
+    });
+    People { persons: list }
 }

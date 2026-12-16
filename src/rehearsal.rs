@@ -331,6 +331,10 @@ pub struct RehearsalReport {
     pub policies: Vec<PolicyLine>,
     pub groups: Vec<Group>,
     pub not_read: Vec<NotRead>,
+    /// Every observed sign-in path with today's ending and the with-report-only ending (one row
+    /// per distinct person, operating system, app and client). Absent in older reports.
+    #[serde(default)]
+    pub paths: Vec<crate::paths::ObservedPath>,
 }
 
 /// Why no report was built.
@@ -460,6 +464,7 @@ pub fn rehearsal(
     causes: &[Cause],
     fields: &FieldTable,
     minimum_days: u32,
+    catalog: &crate::strength::StrengthCatalog,
 ) -> Result<RehearsalReport, RehearsalError> {
     // The report-only policies the policies read lists now.
     let listed: BTreeMap<String, String> = policies
@@ -630,6 +635,7 @@ pub fn rehearsal(
         policies: policy_lines,
         groups,
         not_read: fields.not_read(),
+        paths: crate::paths::observed_paths(sign_ins, policies, catalog, fields),
     })
 }
 

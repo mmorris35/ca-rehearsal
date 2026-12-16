@@ -246,6 +246,7 @@ pub fn analyse(
         &default_causes(),
         &FieldTable::from_data(),
         Settings::from_data().minimum_days,
+        &built.catalog,
     )
     .map_err(CliError::Rehearsal)?;
     let cases = tenant_cases(

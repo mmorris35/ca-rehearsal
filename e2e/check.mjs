@@ -93,6 +93,70 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   assert.equal(await page.locator("#pol-table tbody tr").count(), cov.overview.policies.length);
   if (rep) { assert.equal(cov.overview.policies.length, rep.policies.length, "one Policies row per report-only policy"); }
   ok(`Fixes prints the library's verdict, ${fx.items.length} items and ${fx.who.length} people; Policies has ${cov.overview.policies.length} rows`);
+  // ---- Before / After: every row, ending and count was written by the library
+  // (cov.overview.beforeAfter, one row per observed path in report.json); the person filter and
+  // the no-change toggle only hide rows.
+  const ba = cov.overview.beforeAfter, pp = cov.overview.people;
+  if (rep && ba.rows.length === 0) {
+    await page.click("#tab-before-after");
+    assert.equal(await page.locator("#ba-table").count(), 0, "no table without observed paths");
+    assert.ok((await page.locator("#ba-summary").textContent()).includes("no paths to compare"));
+    ok("Before / After without sign-ins: the sentence says so and there is no table");
+  }
+  if (rep && ba.rows.length > 0) {
+    await page.click("#tab-before-after");
+    assert.equal(await page.locator("#ba-body tr.path").count(), ba.rows.length);
+    assert.equal(ba.rows.length, rep.paths.length, "one row per observed path");
+    const visibleRows = () => page.locator("#ba-body tr.path:not(.hide)").evaluateAll((els) => els.map((e) => e.getAttribute("data-user")));
+    assert.equal((await visibleRows()).length, ba.changedRows, "only the changed rows until asked");
+    assert.ok(ba.noChangeRows > 0, "the fixture has paths that do not change");
+    await page.check("#ba-all");
+    assert.equal((await visibleRows()).length, ba.rows.length);
+    const who = ba.people[0][0];
+    await page.selectOption("#ba-person", who);
+    const shown = await visibleRows();
+    assert.ok(shown.length > 0 && shown.every((u) => u === who), "only that person's rows");
+    assert.equal(shown.length, ba.rows.filter((r) => r.userId === who).length);
+    await page.selectOption("#ba-person", "");
+    await page.uncheck("#ba-all");
+    assert.equal((await visibleRows()).length, ba.changedRows);
+    const cells = await page.locator("#ba-body tr.path").first().locator("td").allTextContents();
+    assert.equal(cells[4].trim(), `${ba.rows[0].today.symbol} ${ba.rows[0].today.text}`);
+    assert.equal(cells[5].trim(), `${ba.rows[0].withOn.symbol} ${ba.rows[0].withOn.text}`);
+    assert.equal((await page.locator("#ba-nochange").textContent()).trim(), ba.noChangeText);
+    ok(`Before / After: ${ba.rows.length} path rows, ${ba.changedRows} changed shown first; the toggle and the person filter only hide rows`);
+
+  }
+  // ---- People: one section per person and two endings per tile were written by the library
+  // (cov.overview.people); the picker shows one section, the switch shows one ending.
+  if (rep && pp.persons.some((p) => p.tiles.length > 0)) {
+    await page.click("#tab-people");
+    const visiblePersons = () => page.locator("#panel-people section.person:not([hidden])").evaluateAll((els) => els.map((e) => e.getAttribute("data-user")));
+    assert.equal(await page.locator("#panel-people section.person").count(), pp.persons.length);
+    assert.deepEqual(await visiblePersons(), [pp.persons[0].userId]);
+    const withTiles = pp.persons.find((p) => p.tiles.length > 0);
+    await page.selectOption("#pp-person", withTiles.userId);
+    assert.deepEqual(await visiblePersons(), [withTiles.userId]);
+    const sec = page.locator(`#panel-people section.person[data-user="${withTiles.userId}"]`);
+    assert.equal(await sec.locator("li.tile").count(), withTiles.tiles.length);
+    assert.ok(await sec.locator("li.tile .today").first().isVisible());
+    assert.equal(await sec.locator("li.tile .withon").first().isVisible(), false);
+    assert.ok((await sec.locator("li.tile .today").first().textContent()).includes(withTiles.tiles[0].today.text));
+    await page.check("#pp-on");
+    assert.equal(await sec.locator("li.tile .today").first().isVisible(), false);
+    assert.ok(await sec.locator("li.tile .withon").first().isVisible());
+    assert.ok((await sec.locator("li.tile .withon").first().textContent()).includes(withTiles.tiles[0].withOn.text));
+    await page.uncheck("#pp-on");
+    const none = pp.persons.find((p) => p.tiles.length === 0);
+    if (none) {
+      await page.selectOption("#pp-person", none.userId);
+      assert.deepEqual(await visiblePersons(), [none.userId]);
+      assert.ok((await page.locator(`#panel-people section.person[data-user="${none.userId}"] p.none`).textContent()).includes("No sign-ins in the window"));
+      assert.equal(await page.locator(`#panel-people section.person[data-user="${none.userId}"] li.tile`).count(), 0);
+    }
+    ok(`People: ${pp.persons.length} people, ${withTiles.tiles.length} tiles for the first with sign-ins; the picker and the switch only show and hide`);
+  }
+
   // The table checks below act on the Details tab.
   await page.click("#tab-details");
 
@@ -247,12 +311,20 @@ function ok(name) { passed += 1; console.log("ok -", name); }
     ["panel-fixes", true, "Fixes"], ["panel-before-after", true, "Before / After"], ["panel-people", true, "People"],
     ["panel-policies", true, "Policies"], ["panel-pachinko", true, "Pachinko"], ["panel-details", true, "Details"],
   ]);
-  for (const id of ["#panel-fixes", "#panel-policies", "#panel-pachinko", "#panel-details"]) {
+  for (const id of ["#panel-fixes", "#panel-before-after", "#panel-people", "#panel-policies", "#panel-pachinko", "#panel-details"]) {
     assert.ok(await page.locator(id).isVisible(), `${id} visible with scripts off`);
   }
   if (process.env.E2E_SHOTS && rep) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${shotPrefix}-0-no-script-all-tabs-1280.png`), fullPage: true });
+  }
+  if (rep && cov.overview.beforeAfter.rows.length > 0) {
+    const ba = cov.overview.beforeAfter, pp = cov.overview.people;
+    assert.equal(await page.locator("#ba-body tr.path").count(), ba.rows.length);
+    assert.equal(await page.locator("#ba-body tr.path.hide").count(), 0, "no row is hidden without scripts");
+    assert.equal(await page.locator("#panel-people section.person:not([hidden])").count(), pp.persons.length);
+    assert.ok(await page.locator("#panel-people li.tile .today").first().isVisible());
+    assert.ok(await page.locator("#panel-people li.tile .withon").first().isVisible(), "both endings show without scripts");
   }
   ok("with scripts off every tab's content is on the page, in order, under its plain heading");
   if (rep) {

@@ -795,8 +795,8 @@ fn tabs_are_in_order_fixes_is_selected_and_every_panel_is_on_the_page_without_sc
         html.matches("<div class=\"board\"").count() - 1,
         "only the boards after the first are hidden in the HTML"
     );
-    assert!(panel(&html, "before-after").contains("Coming next"));
-    assert!(panel(&html, "people").contains("Coming next"));
+    assert!(panel(&html, "before-after").contains("<table id=\"ba-table\">"));
+    assert!(panel(&html, "people").contains("<ul class=\"tiles\">"));
     let script = inline_script(&html);
     script_leaves_fixes_static(script).unwrap();
     assert!(script.contains("ArrowRight") && script.contains("aria-selected"));
