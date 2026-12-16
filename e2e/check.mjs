@@ -27,6 +27,8 @@ if (rep) {
   assert.deepEqual(rep, reportJson, "the embed equals report.json");
 }
 
+// Screenshots (E2E_SHOTS) are named by the page's folder: rehearsal or replay.
+const shotPrefix = path.basename(path.dirname(file));
 const browser = await chromium.launch();
 const problems = [];
 let passed = 0;
@@ -39,6 +41,60 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") problems.push(`console ${m.type()}: ${m.text()}`); });
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   await page.goto(url);
+
+  // ---- The tabs: Fixes is selected on load and is the only visible panel; each tab shows its
+  // panel and hides the others; arrow keys move the selection; the order is the library's.
+  const TABS = ["fixes", "before-after", "people", "policies", "pachinko", "details"];
+  const visiblePanels = () => page.locator("section.panel:not([hidden])").evaluateAll((els) => els.map((e) => e.id));
+  const selectedTab = () => page.locator("[role=tab][aria-selected=true]").evaluateAll((els) => els.map((e) => e.id));
+  assert.ok(await page.locator("[role=tablist]").isVisible(), "the tab bar is shown with scripts on");
+  assert.deepEqual(await page.locator("[role=tab]").evaluateAll((els) => els.map((e) => e.id)), TABS.map((t) => `tab-${t}`));
+  assert.deepEqual(await selectedTab(), ["tab-fixes"]);
+  assert.deepEqual(await visiblePanels(), ["panel-fixes"]);
+  assert.ok(await page.locator("#fx-verdict .big").isVisible(), "the verdict is on screen");
+  ok("Fixes is selected on load and is the only visible panel");
+  for (const t of TABS) {
+    await page.click(`#tab-${t}`);
+    assert.deepEqual(await selectedTab(), [`tab-${t}`]);
+    assert.deepEqual(await visiblePanels(), [`panel-${t}`]);
+    if (process.env.E2E_SHOTS && rep) {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${shotPrefix}-${TABS.indexOf(t) + 1}-${t}-1280.png`), fullPage: true });
+    }
+  }
+  ok("each tab shows its own panel and hides the other five");
+  await page.click("#tab-fixes");
+  await page.focus("#tab-fixes");
+  await page.keyboard.press("ArrowRight");
+  assert.deepEqual(await selectedTab(), ["tab-before-after"]);
+  assert.deepEqual(await visiblePanels(), ["panel-before-after"]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "tab-before-after");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  assert.deepEqual(await selectedTab(), ["tab-details"], "ArrowLeft wraps round");
+  await page.keyboard.press("Home");
+  assert.deepEqual(await selectedTab(), ["tab-fixes"]);
+  await page.keyboard.press("End");
+  assert.deepEqual(await selectedTab(), ["tab-details"]);
+  ok("arrow keys, Home and End move the selection and the focus between tabs");
+  // The Fixes tab prints the library's verdict and one item per fix-list entry; the Policies tab
+  // has one row per report-only policy. Every expected value is the embedded overview's.
+  const fx = cov.overview.fixes;
+  assert.equal((await page.locator("#fx-verdict .big").textContent()).trim(), `${fx.symbol} ${fx.verdict}`);
+  if (rep) { assert.equal((await page.locator("#fx-prompt").textContent()).trim(), fx.prompt, "the prompt line is the library's"); }
+  assert.equal(await page.locator("#fx-list > ol > li.fixitem.fix-first:not(.prompt-only)").count(), fx.fixFirstItems);
+  assert.equal(await page.locator("#fx-list > ol > li.fixitem.prompt-only").count(), fx.promptOnlyItems);
+  assert.equal(await page.locator("#fx-list > ol > li.fixitem").count(), fx.items.length);
+  assert.equal(await page.locator("#fx-who tbody tr:not(.else)").count(), fx.who.length);
+  if (fx.items.length) {
+    const firstPeople = await page.locator("#fx-list > ol > li.fixitem").first().locator("ul.who li").allTextContents();
+    assert.deepEqual(firstPeople, fx.items[0].people.map((p) => `${p.userName}: ${p.text}`));
+  }
+  assert.equal(await page.locator("#pol-table tbody tr").count(), cov.overview.policies.length);
+  if (rep) { assert.equal(cov.overview.policies.length, rep.policies.length, "one Policies row per report-only policy"); }
+  ok(`Fixes prints the library's verdict, ${fx.items.length} items and ${fx.who.length} people; Policies has ${cov.overview.policies.length} rows`);
+  // The table checks below act on the Details tab.
+  await page.click("#tab-details");
 
   // The hashed script ran under the policy: the controls the script draws are there.
   const shown = Math.min(cov.outcomes.length, 2000);
@@ -149,6 +205,7 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   assert.equal(await page.locator("#boards .board").count(), ov.pachinko.boardsEmbedded);
   assert.ok((await page.locator("#p-count").textContent()).startsWith(`${ov.pachinko.boardsEmbedded} of ${ov.pachinko.boardsTotal} boards embedded`));
   // Select another account and case: the board for that row's trace is the one shown.
+  await page.click("#tab-pachinko");
   const other = cov.outcomes.find((r) => r.board !== "" && r.board !== "0") || cov.outcomes.find((r) => r.board !== "");
   await page.selectOption("#p-user", { value: other.userId });
   await page.selectOption("#p-case", { value: `${other.caseId}|${other.row}` });
@@ -162,15 +219,19 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   assert.ok(endings[1].startsWith(board.withReportOnly.symbol), endings[1]);
   assert.equal(await page.locator(`#board-${other.board} circle.peg`).count(), board.pegs.length);
   ok(`selecting an account and case redraws the Pachinko board (board ${other.board}, ${board.pegs.length} pegs, two endings)`);
-  // A heatmap cell click selects its account and worst case.
+  // A heatmap cell click (on the Details tab) selects its account and worst case, and opens the
+  // Pachinko tab.
+  await page.click("#tab-details");
   const cell = page.locator("#heatmap tbody tr:last-child td.oc").first();
   const cellUser = await cell.getAttribute("data-user"), cellCase = await cell.getAttribute("data-case");
   await cell.click();
+  assert.deepEqual(await selectedTab(), ["tab-pachinko"]);
+  assert.deepEqual(await visiblePanels(), ["panel-pachinko"]);
   assert.equal(await page.locator("#p-user").inputValue(), cellUser);
   assert.equal(await page.locator("#p-case").inputValue(), `${cellCase}|at rest`);
   const cellRow = cov.outcomes.find((r) => r.userId === cellUser && r.caseId === cellCase && r.row === "at rest");
   assert.deepEqual(await visibleBoards(), [`board-${cellRow.board}`]);
-  ok("a heatmap cell click opens that account's board");
+  ok("a heatmap cell click opens the Pachinko tab on that account's board");
 
   await page.close();
 }
@@ -180,6 +241,20 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(url);
+  assert.equal(await page.locator("[role=tablist]").isVisible(), false, "the tab bar is hidden without scripts");
+  const panels = await page.locator("section.panel").evaluateAll((els) => els.map((e) => [e.id, !e.hidden, e.querySelector("h2.panel-title").textContent]));
+  assert.deepEqual(panels, [
+    ["panel-fixes", true, "Fixes"], ["panel-before-after", true, "Before / After"], ["panel-people", true, "People"],
+    ["panel-policies", true, "Policies"], ["panel-pachinko", true, "Pachinko"], ["panel-details", true, "Details"],
+  ]);
+  for (const id of ["#panel-fixes", "#panel-policies", "#panel-pachinko", "#panel-details"]) {
+    assert.ok(await page.locator(id).isVisible(), `${id} visible with scripts off`);
+  }
+  if (process.env.E2E_SHOTS && rep) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${shotPrefix}-0-no-script-all-tabs-1280.png`), fullPage: true });
+  }
+  ok("with scripts off every tab's content is on the page, in order, under its plain heading");
   if (rep) {
     assert.equal(await page.locator("#groups-body tr").count(), rep.groups.length);
     assert.equal(await page.locator("#groups-count").textContent(), "");
