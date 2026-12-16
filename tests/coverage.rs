@@ -1070,6 +1070,25 @@ fn account_classes_expand_back_to_every_accounts_rows_and_traces() {
     assert_eq!(rows_of(U3), rows_of(U5));
     assert_ne!(class_of(U3), class_of(U5));
     assert_eq!(c.classes.len(), 4);
+    // A disabled account with the same rows as an enabled one is never in its class.
+    const U6: &str = "00000000-0000-4000-8000-000000000506";
+    let mut off = user(U6, "Frankie Six");
+    off["accountEnabled"] = json!(false);
+    let s2 = snapshot(
+        vec![policy(
+            P1,
+            "MFA",
+            json!({ "includeUsers": [U1, U6] }),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One"), off],
+        json!({}),
+    );
+    let r2 = run(&s2, &cases(BROWSER_CASE));
+    let c2 = account_classes(&r2).unwrap();
+    assert_eq!(r2.outcomes.len(), 2, "the disabled account has rows too");
+    assert_eq!(c2.classes.len(), 2);
+    assert_eq!(c2.classes.iter().filter(|k| k.enabled).count(), 1);
     // P3 excludes U3 by name: that reason keeps U3's own id in the normalised trace (never the token).
     let u3_class = c
         .classes
@@ -1131,4 +1150,55 @@ fn account_classes_expand_back_to_every_accounts_rows_and_traces() {
     );
     let (rows, traces) = expand(&account_classes(&r).unwrap());
     assert_eq!((rows.len(), traces), (r.outcomes.len(), r.traces));
+}
+
+// Report paging design v4, C3: the heatmap, the boards and the page's row data grow with account
+// classes and distinct traces, never with the number of accounts in a class.
+#[test]
+fn fifty_identical_accounts_cost_the_page_one_class_not_fifty_rows() {
+    let page_for = |n: usize| {
+        let users: Vec<Value> = (0..n)
+            .map(|i| {
+                user(
+                    &format!("00000000-0000-4000-8000-{:012}", 9000 + i),
+                    &format!("Person {i:02}"),
+                )
+            })
+            .collect();
+        // Included by id: every account's own trace names it, so only the normalisation makes their
+        // traces (and boards) one.
+        let ids: Vec<String> = (0..n)
+            .map(|i| format!("00000000-0000-4000-8000-{:012}", 9000 + i))
+            .collect();
+        let s = snapshot(
+            vec![policy(P1, "MFA", json!({ "includeUsers": ids }), &["mfa"])],
+            users,
+            json!({}),
+        );
+        let r = run(&s, &cases(BROWSER_CASE));
+        assert_eq!(r.outcomes.len(), n);
+        report_html(&r)
+    };
+    let section = |html: &str, id: &str| {
+        let open = format!("<section class=\"ov\" id=\"{id}\">");
+        let a = html.find(&open).unwrap();
+        html[a..a + html[a..].find("</section>").unwrap()].to_string()
+    };
+    let (one, fifty) = (page_for(1), page_for(50));
+    for id in ["ov-heatmap", "ov-pachinko"] {
+        let (a, b) = (section(&one, id), section(&fifty, id));
+        assert_eq!(a.matches("<tr>").count(), b.matches("<tr>").count(), "{id}");
+        assert!(b.len() < a.len() + 200, "{id}: {} vs {}", a.len(), b.len());
+    }
+    assert!(section(&fifty, "ov-heatmap").contains("Person 00 and 49 more"));
+    // The data: one row set per class. What still grows per account is per account, not per case:
+    // its member entry, its matrix cells (accounts x policies) and its People entry, about 1 KB.
+    let rows = |html: &str| html.matches("\"caseId\"").count();
+    assert_eq!(rows(&one), rows(&fifty));
+    assert!(
+        fifty.len() < one.len() + 49 * 1_500,
+        "{} vs {}",
+        one.len(),
+        fifty.len()
+    );
 }
