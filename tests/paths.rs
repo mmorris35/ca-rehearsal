@@ -7,7 +7,9 @@
 //! test that proves a broken page fails it.
 
 use ca_rehearsal::coverage::{CoverageReport, ReadStatus};
-use ca_rehearsal::overview::{before_after, path_ending, people_view, BeforeAfter, People};
+use ca_rehearsal::overview::{
+    before_after, fixes_view, path_ending, people_view, BeforeAfter, FixesView, People,
+};
 use ca_rehearsal::paths::{sign_in_results, EndingPart, ObservedPath};
 use ca_rehearsal::rehearsal::{rehearsal, FieldTable};
 use ca_rehearsal::report::{csp_hash, report_html_with_rehearsal};
@@ -466,6 +468,69 @@ fn details_cross_check(v: &BeforeAfter, r: &RehearsalReport) -> Result<(), Strin
     Ok(())
 }
 
+/// Check 4b: the Before / After rows agree with the Fixes tab's two headline lines. N ("would
+/// lose access", blocked only) is the distinct people with a would-block pattern (the log's
+/// reportOnlyFailure) that is not an intended block, and each of them has a path row that is red
+/// with on. P ("a new sign-in prompt") is the distinct people whose non-intended patterns are all
+/// prompts; each of them has a with-on row that is not green. Nobody is in both. (A P person may
+/// still have a red with-on row: the replay can say a device control "cannot be met" where the
+/// log said interrupted, as user.three's Example Mail path does; which word wins is open.)
+fn headline_cross_check(
+    v: &BeforeAfter,
+    fx: &FixesView,
+    r: &RehearsalReport,
+) -> Result<(), String> {
+    let mut n: BTreeSet<&str> = BTreeSet::new();
+    let mut p: BTreeSet<&str> = BTreeSet::new();
+    for g in r
+        .groups
+        .iter()
+        .filter(|g| g.would_block + g.would_challenge > 0 && g.explanation.word() != "intended")
+    {
+        let user = g.key.user_id.as_str();
+        if g.would_block > 0 {
+            n.insert(user);
+        } else {
+            p.insert(user);
+        }
+    }
+    let p: BTreeSet<&str> = p.difference(&n).copied().collect();
+    if fx.affected_people != n.len() {
+        return Err(format!(
+            "Fixes says {} people would lose access; {} people have a non-intended blocked pattern",
+            fx.affected_people,
+            n.len()
+        ));
+    }
+    if fx.prompted_people != p.len() {
+        return Err(format!(
+            "Fixes says {} people get a new prompt; {} people are only prompted",
+            fx.prompted_people,
+            p.len()
+        ));
+    }
+    let with_on = |user: &str, f: &dyn Fn(&str) -> bool| {
+        v.rows
+            .iter()
+            .any(|row| row.user_id == user && f(row.with_on.state))
+    };
+    for user in &n {
+        if !with_on(user, &|s| s == "red") {
+            return Err(format!(
+                "{user} would lose access in Fixes but has no blocked path row with on"
+            ));
+        }
+    }
+    for user in &p {
+        if !with_on(user, &|s| s != "green") {
+            return Err(format!(
+                "{user} gets a new prompt in Fixes but every path row of theirs is green with on"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The script's Before / After and People sections only toggle classes and `hidden`: no text is
 /// written, no element is created, nothing is computed from the data.
 fn script_leaves_paths_static(script: &str) -> Result<(), String> {
@@ -630,6 +695,16 @@ fn before_after_and_people_sentences_agree_with_the_details_tables() {
     let (c, r, _, _) = reports();
     let v = before_after(&c, Some(&r));
     details_cross_check(&v, &r).unwrap();
+    // The Fixes headline lines: user.two is blocked (N), user.three is only prompted (P); the
+    // Before / After rows and the lock-out count say the same.
+    let fx = fixes_view(&c, Some(&r));
+    headline_cross_check(&v, &fx, &r).unwrap();
+    assert_eq!((fx.affected_people, fx.prompted_people), (1, 1));
+    assert!(
+        v.summary.ends_with("become a lock-out.") || v.summary.ends_with("becomes a lock-out."),
+        "{}",
+        v.summary
+    );
     let p = people_view(&c, Some(&r));
     for person in &p.persons {
         for t in &person.tiles {
@@ -798,6 +873,37 @@ fn mutant_showing_a_person_with_no_sign_ins_green_is_caught_by_people_check() {
     assert!(people_check(&v, &r, &c)
         .unwrap_err()
         .contains("no sentence"));
+}
+
+#[test]
+fn mutant_fixes_headline_counting_a_prompted_person_as_blocked_is_caught_by_headline_cross_check() {
+    let (c, r, _, _) = reports();
+    let v = before_after(&c, Some(&r));
+    let mut fx = fixes_view(&c, Some(&r));
+    headline_cross_check(&v, &fx, &r).unwrap();
+    fx.affected_people += 1;
+    assert_eq!(
+        headline_cross_check(&v, &fx, &r),
+        Err(
+            "Fixes says 2 people would lose access; 1 people have a non-intended blocked pattern"
+                .into()
+        )
+    );
+    let mut fx = fixes_view(&c, Some(&r));
+    fx.prompted_people = 0;
+    assert_eq!(
+        headline_cross_check(&v, &fx, &r),
+        Err("Fixes says 0 people get a new prompt; 1 people are only prompted".into())
+    );
+    // A blocked person shown as a prompt-only row with on is caught too.
+    let fx = fixes_view(&c, Some(&r));
+    let mut v = before_after(&c, Some(&r));
+    for row in v.rows.iter_mut().filter(|row| row.with_on.state == "red") {
+        row.with_on.state = "yellow";
+    }
+    assert!(headline_cross_check(&v, &fx, &r)
+        .unwrap_err()
+        .ends_with("has no blocked path row with on"));
 }
 
 #[test]
