@@ -27,6 +27,8 @@ if (rep) {
   assert.deepEqual(rep, reportJson, "the embed equals report.json");
 }
 
+// Screenshots (E2E_SHOTS) are named by the page's folder: rehearsal or replay.
+const shotPrefix = path.basename(path.dirname(file));
 const browser = await chromium.launch();
 const problems = [];
 let passed = 0;
@@ -57,7 +59,7 @@ function ok(name) { passed += 1; console.log("ok -", name); }
     assert.deepEqual(await visiblePanels(), [`panel-${t}`]);
     if (process.env.E2E_SHOTS && rep) {
       await page.setViewportSize({ width: 1280, height: 900 });
-      await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${TABS.indexOf(t) + 1}-${t}-1280.png`), fullPage: true });
+      await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${shotPrefix}-${TABS.indexOf(t) + 1}-${t}-1280.png`), fullPage: true });
     }
   }
   ok("each tab shows its own panel and hides the other five");
@@ -75,14 +77,19 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   await page.keyboard.press("End");
   assert.deepEqual(await selectedTab(), ["tab-details"]);
   ok("arrow keys, Home and End move the selection and the focus between tabs");
-  // The Fixes tab's people and policy rows equal the embedded fix list and policy lines.
-  if (rep) {
-    const fixItems = await page.locator("#fx-list > ol > li.fixitem").count();
-    assert.ok(fixItems >= 1, "a fix list");
-    const polRows = await page.locator("#pol-table tbody tr").count();
-    assert.equal(polRows, rep.policies.length, "one Policies row per report-only policy");
-    ok(`Fixes lists ${fixItems} items; Policies has one row per policy (${polRows})`);
+  // The Fixes tab prints the library's verdict and one item per fix-list entry; the Policies tab
+  // has one row per report-only policy. Every expected value is the embedded overview's.
+  const fx = cov.overview.fixes;
+  assert.equal((await page.locator("#fx-verdict .big").textContent()).trim(), `${fx.symbol} ${fx.verdict}`);
+  assert.equal(await page.locator("#fx-list > ol > li.fixitem").count(), fx.items.length);
+  assert.equal(await page.locator("#fx-who tbody tr:not(.else)").count(), fx.who.length);
+  if (fx.items.length) {
+    const firstPeople = await page.locator("#fx-list > ol > li.fixitem").first().locator("ul.who li").allTextContents();
+    assert.deepEqual(firstPeople, fx.items[0].people.map((p) => `${p.userName}: ${p.text}`));
   }
+  assert.equal(await page.locator("#pol-table tbody tr").count(), cov.overview.policies.length);
+  if (rep) { assert.equal(cov.overview.policies.length, rep.policies.length, "one Policies row per report-only policy"); }
+  ok(`Fixes prints the library's verdict, ${fx.items.length} items and ${fx.who.length} people; Policies has ${cov.overview.policies.length} rows`);
   // The table checks below act on the Details tab.
   await page.click("#tab-details");
 
@@ -242,7 +249,7 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   }
   if (process.env.E2E_SHOTS && rep) {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "0-no-script-all-tabs-1280.png"), fullPage: true });
+    await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${shotPrefix}-0-no-script-all-tabs-1280.png`), fullPage: true });
   }
   ok("with scripts off every tab's content is on the page, in order, under its plain heading");
   if (rep) {

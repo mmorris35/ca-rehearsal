@@ -334,6 +334,10 @@ pub struct Overview {
     pub users: Vec<UserCard>,
     pub heatmap: Heatmap,
     pub pachinko: Pachinko,
+    /// The Fixes tab.
+    pub fixes: FixesView,
+    /// The Policies tab, one row per report-only policy; empty without a rehearsal.
+    pub policies: Vec<PolicyRow>,
 }
 
 /// How many boards the page embeds at most (worst first); the page prints the cap.
@@ -868,6 +872,8 @@ pub fn overview(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) ->
         users: user_cards(rehearsal),
         heatmap: heatmap(report),
         pachinko: pachinko(report),
+        fixes: fixes_view(report, rehearsal),
+        policies: rehearsal.map(policy_rows).unwrap_or_default(),
     }
 }
 

@@ -1020,7 +1020,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str(&tab_bar());
     // (1) Fixes, the default tab.
     s.push_str(&panel_open(TABS[0]));
-    s.push_str(&fixes_html(&overview::fixes_view(report, rehearsal)));
+    s.push_str(&fixes_html(&ov.fixes));
     s.push_str("</section>\n");
     // (2) and (3): placeholders until the next build step fills them.
     s.push_str(&panel_open(TABS[1]));
@@ -1035,7 +1035,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     );
     // (4) Policies.
     s.push_str(&panel_open(TABS[3]));
-    s.push_str(&policies_html(rehearsal));
+    s.push_str(&policies_html(rehearsal.map(|_| ov.policies.as_slice())));
     s.push_str("</section>\n");
     // (5) Pachinko: today's boards and pickers, unchanged.
     s.push_str(&panel_open(TABS[4]));
@@ -1375,12 +1375,11 @@ pub fn fixes_html(v: &overview::FixesView) -> String {
 
 /// The Policies tab: one row per report-only policy, what turning it on alone would hit. No
 /// toggles, no combinations, no total row.
-pub fn policies_html(rehearsal: Option<&RehearsalReport>) -> String {
-    let Some(r) = rehearsal else {
+pub fn policies_html(rows: Option<&[overview::PolicyRow]>) -> String {
+    let Some(rows) = rows else {
         return "<p>This report was built without sign-ins, so there is nothing to show here.</p>\n"
             .to_string();
     };
-    let rows = overview::policy_rows(r);
     let mut s = format!(
         "<p class=\"lead\">{} in report-only mode. Each row is that one policy turned on \
          by itself; a person hit by two policies appears in both rows, and the rows are never \
@@ -1398,7 +1397,7 @@ pub fn policies_html(rehearsal: Option<&RehearsalReport>) -> String {
         true,
     ));
     s.push_str("</thead>\n<tbody>\n");
-    for row in &rows {
+    for row in rows {
         s.push_str(&table_row(
             &[
                 row.policy_name.clone(),

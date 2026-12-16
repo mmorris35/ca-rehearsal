@@ -10,11 +10,11 @@ trap 'rm -rf "$out"' EXIT
 # snapshot (no sign-ins, but rows with nothing required for the outcome filter).
 cargo run -q -- replay tests/fixtures/rehearsal-snapshot --out "$out/rehearsal" >/dev/null
 cargo run -q -- replay tests/fixtures/replay-snapshot --out "$out/replay" >/dev/null
+# E2E_SHOTS=<dir>, relative to the repository root: one screenshot per tab at 1280 px, per page.
+if [ -n "${E2E_SHOTS:-}" ]; then mkdir -p "$E2E_SHOTS"; export E2E_SHOTS="$(cd "$E2E_SHOTS" && pwd)"; fi
 cd e2e
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/.browsers"
 export E2E_TALLY="$out/tally"
-# E2E_SHOTS=<dir>: write one screenshot per tab at 1280 px (the rehearsal fixture page only).
-if [ -n "${E2E_SHOTS:-}" ]; then mkdir -p "$E2E_SHOTS"; export E2E_SHOTS="$(cd "$E2E_SHOTS" && pwd)"; fi
 npm install --no-audit --no-fund --silent
 npx --no-install playwright install chromium >/dev/null
 for page in rehearsal replay; do
