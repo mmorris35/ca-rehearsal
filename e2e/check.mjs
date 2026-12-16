@@ -22,6 +22,15 @@ function embed(id) {
 // snapshot without sign-ins carries the coverage view only.
 const rep = html.includes('id="report-data"') ? embed("report-data") : null;
 const cov = embed("coverage-data");
+// Report paging design v4, C1: the page carries each account class's rows once (for the account that
+// stands for the class) and expands them for every member. The checks below expect what the page
+// shows, so the same expansion is applied here.
+if (cov.classes) {
+  const members = new Map(cov.classes.map((c) => [c.rep, c.members]));
+  assert.ok(cov.outcomes.every((r) => members.has(r.userId)), "every class row names its class's account");
+  cov.outcomes = cov.outcomes.flatMap((r) =>
+    members.get(r.userId).map((m) => ({ ...r, userId: m.userId, user: m.user, name: m.name, account: m.account })));
+}
 if (rep) {
   const reportJson = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "report.json"), "utf8"));
   assert.deepEqual(rep, reportJson, "the embed equals report.json");

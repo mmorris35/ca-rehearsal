@@ -761,6 +761,22 @@ const SCRIPT: &str = r##"(function () {
   // ---- The coverage view: rows the library rendered to text, filtered and sorted here.
   var cov = parseData("coverage-data");
   if (!cov) { return; }
+  // Accounts with identical rows are one class: each row is written once, for the account that
+  // stands for its class, and is shown here for every member (the CSV files hold the same).
+  if (cov.classes) {
+    var byRep = {};
+    cov.classes.forEach(function (c) { byRep[c.rep] = c.members; });
+    var all = [];
+    cov.outcomes.forEach(function (r) {
+      (byRep[r.userId] || []).forEach(function (m) {
+        var x = {};
+        Object.keys(r).forEach(function (k) { x[k] = r[k]; });
+        x.userId = m.userId; x.user = m.user; x.name = m.name; x.account = m.account;
+        all.push(x);
+      });
+    });
+    cov.outcomes = all;
+  }
   var LIMIT = 2000;
   var fOutcome = byId("f-outcome"), fPolicy = byId("f-policy"), fUser = byId("f-user"), fState = byId("f-state");
   cov.policies.forEach(function (p) {
@@ -1167,8 +1183,20 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str(&csp_meta(SCRIPT, &style));
     s.push_str("<title>Pachinko \u{2014} CA Rehearsal</title>\n");
     s.push_str(&format!("<style>{style}</style>\n</head>\n<body>\n"));
-    let ov = overview::overview(report, rehearsal);
-    let parts = overview_parts(&ov, report);
+    // Report paging design v4, C1 and C3: accounts with identical rows are one class. The heatmap
+    // and the boards are drawn from one account per class, and the page's data carries each class's
+    // rows once; the script expands them for the Details tables.
+    let classed = crate::classes::account_classes(report).ok();
+    let rep = classed
+        .as_ref()
+        .map(|c| crate::classes::representative(report, c));
+    let mut ov = overview::overview(report, rehearsal);
+    if let Some(rep) = &rep {
+        let per_class = overview::overview(rep, rehearsal);
+        ov.heatmap = per_class.heatmap;
+        ov.pachinko = per_class.pachinko;
+    }
+    let parts = overview_parts(&ov, rep.as_ref().unwrap_or(report));
     s.push_str("<h1>Pachinko \u{2014} CA Rehearsal</h1>\n");
     s.push_str(&tab_bar());
     // (1) Fixes, the default tab.
@@ -1404,7 +1432,15 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
         s.push_str(&script_json(&data));
         s.push_str("</script>\n");
     }
-    let mut view = coverage_view_with_boards(report, &ov.pachinko.index);
+    let mut view = coverage_view_with_boards(rep.as_ref().unwrap_or(report), &ov.pachinko.index);
+    if let Some(c) = &classed {
+        // The matrix stays per account (accounts x policies is small); the rows are per class.
+        let mut no_rows = report.clone();
+        no_rows.outcomes.clear();
+        no_rows.traces.clear();
+        view["matrix"] = coverage_view(&no_rows)["matrix"].take();
+        view["classes"] = class_members_view(report, c);
+    }
     view["overview"] = serde_json::to_value(&ov).unwrap_or_default();
     let view = view.to_string();
     s.push_str("<script type=\"application/json\" id=\"coverage-data\">");
@@ -1413,6 +1449,35 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str(SCRIPT);
     s.push_str("</script>\n</body>\n</html>\n");
     s
+}
+
+/// Each class's members, keyed by the account that stands for the class in the rows ("rep").
+fn class_members_view(
+    report: &CoverageReport,
+    c: &crate::classes::ClassedOutcomes,
+) -> serde_json::Value {
+    let users: BTreeMap<&str, &UserEntry> =
+        report.users.iter().map(|u| (u.id.as_str(), u)).collect();
+    json!(c
+        .classes
+        .iter()
+        .map(|class| {
+            let members: Vec<_> = class
+                .members
+                .iter()
+                .filter_map(|m| users.get(m.as_str()))
+                .map(|u| {
+                    json!({
+                        "userId": u.id,
+                        "user": u.display_name,
+                        "name": u.user_principal_name,
+                        "account": if u.account_enabled { "" } else { "disabled" },
+                    })
+                })
+                .collect();
+            json!({"id": class.id, "rep": class.members[0], "members": members})
+        })
+        .collect::<Vec<_>>())
 }
 
 /// The tabs, in order: (id, label). The first is selected on load.

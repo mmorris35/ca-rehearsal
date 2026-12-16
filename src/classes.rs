@@ -44,6 +44,9 @@ pub struct AccountClass {
     pub id: String,
     /// Account ids, in report order.
     pub members: Vec<String>,
+    /// Whether the members' accounts are enabled: a class never mixes enabled and disabled
+    /// accounts (bins and the heatmap count enabled accounts only).
+    pub enabled: bool,
     pub rows: Vec<ClassRow>,
 }
 
@@ -121,14 +124,24 @@ pub fn account_classes(report: &CoverageReport) -> Result<ClassedOutcomes, Token
             trace: key,
         });
     }
+    let enabled: BTreeMap<&str, bool> = report
+        .users
+        .iter()
+        .map(|u| (u.id.as_str(), u.account_enabled))
+        .collect();
     let mut classes: Vec<AccountClass> = Vec::new();
     for account in order {
         let rows = by_account.remove(account).unwrap_or_default();
-        match classes.iter_mut().find(|c| c.rows == rows) {
+        let on = enabled.get(account).copied().unwrap_or(false);
+        match classes
+            .iter_mut()
+            .find(|c| c.enabled == on && c.rows == rows)
+        {
             Some(c) => c.members.push(account.to_string()),
             None => classes.push(AccountClass {
                 id: String::new(),
                 members: vec![account.to_string()],
+                enabled: on,
                 rows,
             }),
         }
@@ -165,4 +178,57 @@ pub fn expand(c: &ClassedOutcomes) -> (Vec<OutcomeRow>, BTreeMap<String, Trace>)
         }
     }
     (rows, traces)
+}
+
+/// The report with one account per class (report paging design v4, C3): the class's first member,
+/// named "<name> and N more" when the class has more than one, its rows the class rows and its
+/// traces the normalised ones. The heatmap and the Pachinko boards are drawn from it, so their markup
+/// grows with classes and distinct traces, never with accounts. Counts (bins, header) stay the
+/// full report's.
+pub fn representative(report: &CoverageReport, c: &ClassedOutcomes) -> CoverageReport {
+    let mut rep = report.clone();
+    let by_id: BTreeMap<&str, usize> = report
+        .users
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.id.as_str(), i))
+        .collect();
+    let mut users = Vec::new();
+    let mut matrix = Vec::new();
+    let mut outcomes = Vec::new();
+    for class in &c.classes {
+        let Some(&i) = class.members.first().and_then(|m| by_id.get(m.as_str())) else {
+            continue;
+        };
+        let mut u = report.users[i].clone();
+        let more = class.members.len() - 1;
+        if more > 0 {
+            u.display_name = format!("{} and {more} more", u.display_name);
+            u.user_principal_name = format!(
+                "{} accounts with the same rows ({})",
+                class.members.len(),
+                class.id
+            );
+        }
+        users.push(u);
+        if let Some(m) = report.matrix.iter().find(|m| m.user_id == class.members[0]) {
+            matrix.push(m.clone());
+        }
+        for r in &class.rows {
+            outcomes.push(OutcomeRow {
+                user_id: class.members[0].clone(),
+                case_id: r.case_id.clone(),
+                activated: r.activated,
+                outcome: r.outcome.clone(),
+                can_be_met: r.can_be_met.clone(),
+                listed_exception: r.listed_exception,
+                trace: r.trace.clone(),
+            });
+        }
+    }
+    rep.users = users;
+    rep.matrix = matrix;
+    rep.outcomes = outcomes;
+    rep.traces = c.traces.clone();
+    rep
 }
