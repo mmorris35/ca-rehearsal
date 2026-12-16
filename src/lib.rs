@@ -39,6 +39,7 @@ pub use cases::{
     default_cases, excluded_applications, parse_cases, split_all_applications, tenant_cases,
     CaseSpec, NetworkKind, TooManyCases, OTHER_APPLICATION,
 };
+pub use cases::{risk_classes, split_risk, RiskClass, RiskDimension, RISK_LEVELS};
 pub use coverage::{coverage, CoverageReport, TenantSnapshot};
 
 pub use causes::{default_causes, parse_causes, Cause, CausesError, OutcomeKind};

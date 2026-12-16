@@ -51,6 +51,13 @@ pub struct CaseSpec {
     /// kind-only, so a policy that names a specific named location is decided for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_named_locations: bool,
+    /// The user risk level of the case, when the tenant's policies name user risk levels (see
+    /// [`split_risk`]). Unset: the case carries no user risk, and a risk condition is undecided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_risk: Option<String>,
+    /// The sign-in risk level of the case, the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_risk: Option<String>,
 }
 
 /// An error in a case file, with its 1-based line.
@@ -289,6 +296,8 @@ fn spec(values: Vec<Option<String>>) -> CaseSpec {
         browser,
         countries: Vec::new(),
         outside_named_locations: false,
+        user_risk: None,
+        sign_in_risk: None,
     }
 }
 
@@ -302,6 +311,8 @@ pub struct TooManyCases {
     pub per_location: usize,
     /// Excluded applications each all-application case is split by (see [`split_all_applications`]).
     pub excluded_apps: usize,
+    /// User-risk and sign-in-risk classes every case is crossed with (see [`split_risk`]); 0 when not split.
+    pub risk_classes: (usize, usize),
 }
 
 impl fmt::Display for TooManyCases {
@@ -320,6 +331,13 @@ impl fmt::Display for TooManyCases {
                  plus {} excluded applications)",
                 self.excluded_apps + 1,
                 self.excluded_apps
+            )?;
+        }
+        if self.risk_classes != (0, 0) {
+            write!(
+                f,
+                "; each case is crossed with {} user-risk and {} sign-in-risk classes",
+                self.risk_classes.0, self.risk_classes.1
             )?;
         }
         Ok(())
@@ -387,6 +405,8 @@ fn placed(d: &CaseSpec, network: NetworkKind, place: &str) -> CaseSpec {
         browser: d.browser,
         countries: Vec::new(),
         outside_named_locations: false,
+        user_risk: d.user_risk.clone(),
+        sign_in_risk: d.sign_in_risk.clone(),
     }
 }
 
@@ -427,6 +447,7 @@ pub fn tenant_cases(
             named_locations: sorted.len(),
             per_location: dims.len(),
             excluded_apps: 0,
+            risk_classes: (0, 0),
         });
     }
     let mut out = Vec::with_capacity(total);
@@ -495,6 +516,7 @@ pub fn split_all_applications(
             named_locations: 0,
             per_location: all,
             excluded_apps: excluded.len(),
+            risk_classes: (0, 0),
         });
     }
     let mut out = Vec::with_capacity(total);
@@ -526,6 +548,123 @@ fn with_application(id: &str, app: &str) -> String {
     }
 }
 
+/// The risk levels a case can carry (Graph riskLevel; "hidden" and unknownFutureValue are never a case).
+// doc: /microsoftgraph/microsoft-graph-docs-contrib | riskLevel values none low medium high hidden unknownFutureValue | riskLevel members: none, low, medium, high, hidden, unknownFutureValue
+pub const RISK_LEVELS: [&str; 4] = ["none", "low", "medium", "high"];
+
+/// One risk class: levels that every evaluated policy treats the same (each policy names all of
+/// them or none of them), so one case stands for all of them without losing an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RiskClass {
+    pub levels: Vec<String>,
+}
+
+impl RiskClass {
+    /// The level the case carries: the first of the class (all give the same answer).
+    pub fn level(&self) -> &str {
+        &self.levels[0]
+    }
+    /// The class in an id: its levels joined by "+".
+    pub fn key(&self) -> String {
+        self.levels.join("+")
+    }
+}
+
+/// Which risk dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RiskDimension {
+    User,
+    SignIn,
+}
+
+/// The risk classes of one dimension from the tenant's own policies (enabled, report-only or of
+/// unknown state; disabled policies are not evaluated): levels grouped by the set of policies that
+/// name them, so two levels in one class get the same answer from every policy; the levels no policy
+/// names form one class too ("below every named level"). Empty when no policy names a level: the
+/// dimension is not split.
+pub fn risk_classes(policies: &[Policy], dim: RiskDimension) -> Vec<RiskClass> {
+    let named: Vec<Vec<String>> = policies
+        .iter()
+        .filter(|p| p.state_kind() != PolicyState::Disabled)
+        .map(|p| match dim {
+            RiskDimension::User => p.conditions.user_risk_levels.clone(),
+            RiskDimension::SignIn => p.conditions.sign_in_risk_levels.clone(),
+        })
+        .map(|l| {
+            l.unwrap_or_default()
+                .iter()
+                .map(|x| x.to_lowercase())
+                .collect()
+        })
+        .collect();
+    if named.iter().all(|l| l.is_empty()) {
+        return Vec::new();
+    }
+    let mut classes: Vec<(Vec<usize>, RiskClass)> = Vec::new();
+    for level in RISK_LEVELS {
+        let signature: Vec<usize> = (0..named.len())
+            .filter(|&i| named[i].iter().any(|x| x == level))
+            .collect();
+        match classes.iter_mut().find(|(s, _)| *s == signature) {
+            Some((_, c)) => c.levels.push(level.to_string()),
+            None => classes.push((
+                signature,
+                RiskClass {
+                    levels: vec![level.to_string()],
+                },
+            )),
+        }
+    }
+    classes.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Every case crossed with the user-risk classes and the sign-in-risk classes (each from
+/// [`risk_classes`]; an empty list leaves that dimension unset). A risk condition then decides on
+/// every case: each case is a what-if at one risk level the policies tell apart. Refused past `max`.
+pub fn split_risk(
+    cases: Vec<CaseSpec>,
+    user: &[RiskClass],
+    sign_in: &[RiskClass],
+    max: usize,
+) -> Result<Vec<CaseSpec>, TooManyCases> {
+    let total = cases.len() * user.len().max(1) * sign_in.len().max(1);
+    if total > max {
+        return Err(TooManyCases {
+            cases: total,
+            max,
+            named_locations: 0,
+            per_location: cases.len(),
+            excluded_apps: 0,
+            risk_classes: (user.len(), sign_in.len()),
+        });
+    }
+    let opt = |v: &[RiskClass]| -> Vec<Option<RiskClass>> {
+        if v.is_empty() {
+            vec![None]
+        } else {
+            v.iter().cloned().map(Some).collect()
+        }
+    };
+    let mut out = Vec::with_capacity(total);
+    for c in cases {
+        for u in opt(user) {
+            for s in opt(sign_in) {
+                let mut x = c.clone();
+                if let Some(u) = &u {
+                    x.id.push_str(&format!("/userRisk={}", u.key()));
+                    x.user_risk = Some(u.level().to_string());
+                }
+                if let Some(s) = &s {
+                    x.id.push_str(&format!("/signInRisk={}", s.key()));
+                    x.sign_in_risk = Some(s.level().to_string());
+                }
+                out.push(x);
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl CaseSpec {
     /// The sign-in case the matcher evaluates. The network kind decides the trusted and
     /// compliant-network flags; without a location id the case is kind-only, so a policy that
@@ -545,8 +684,8 @@ impl CaseSpec {
             location: self.location.clone(),
             trusted_location: Some(trusted),
             compliant_network: Some(compliant),
-            sign_in_risk: None,
-            user_risk: None,
+            sign_in_risk: self.sign_in_risk.clone(),
+            user_risk: self.user_risk.clone(),
             device_attributes: None,
             join_type: None,
             browser: self.browser,
@@ -722,6 +861,83 @@ mod tests {
             p("disabled", &["z"]),
         ]);
         assert_eq!(got, vec!["a", "b", "c"]);
+    }
+
+    fn risk_policy(user: &[&str], sign_in: &[&str], state: &str) -> Policy {
+        serde_json::from_value(serde_json::json!({"id": "p", "state": state,
+            "conditions": {"userRiskLevels": user, "signInRiskLevels": sign_in}}))
+        .unwrap()
+    }
+
+    fn keys(c: &[RiskClass]) -> Vec<String> {
+        c.iter().map(RiskClass::key).collect()
+    }
+
+    // Risk-split design R1: classes group levels by the set of policies that name them (lossless),
+    // plus the levels no policy names.
+    #[test]
+    fn risk_classes_group_levels_by_which_policies_name_them() {
+        let two = [
+            risk_policy(&["high"], &[], "enabled"),
+            risk_policy(&["medium", "high"], &[], "enabled"),
+        ];
+        assert_eq!(
+            keys(&risk_classes(&two, RiskDimension::User)),
+            ["none+low", "medium", "high"]
+        );
+        let one = [risk_policy(&["low", "medium", "high"], &[], "enabled")];
+        assert_eq!(
+            keys(&risk_classes(&one, RiskDimension::User)),
+            ["none", "low+medium+high"]
+        );
+        let all = [risk_policy(
+            &["none", "low", "medium", "HIGH"],
+            &[],
+            "enabled",
+        )];
+        assert_eq!(
+            keys(&risk_classes(&all, RiskDimension::User)),
+            ["none+low+medium+high"]
+        );
+        // Sign-in risk is its own dimension; a disabled policy is not evaluated; no level named: no split.
+        let mixed = [
+            risk_policy(&["high"], &["medium"], "enabled"),
+            risk_policy(&["low"], &["low"], "disabled"),
+        ];
+        assert_eq!(
+            keys(&risk_classes(&mixed, RiskDimension::SignIn)),
+            ["none+low+high", "medium"]
+        );
+        assert!(risk_classes(&[risk_policy(&[], &[], "enabled")], RiskDimension::User).is_empty());
+    }
+
+    #[test]
+    fn split_risk_crosses_every_case_with_both_dimensions_and_counts_the_cap() {
+        let base = tenant_cases(&default_cases(), &[], true, 10_000).unwrap();
+        let p = [risk_policy(&["high"], &["high"], "enabled")];
+        let (u, s) = (
+            risk_classes(&p, RiskDimension::User),
+            risk_classes(&p, RiskDimension::SignIn),
+        );
+        let split = split_risk(base.clone(), &u, &s, 10_000).unwrap();
+        assert_eq!(split.len(), base.len() * 4);
+        let ids: BTreeSet<_> = split.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.len(), split.len());
+        assert!(split
+            .iter()
+            .all(|c| c.user_risk.is_some() && c.sign_in_risk.is_some()));
+        let high = split
+            .iter()
+            .find(|c| c.id.ends_with("/userRisk=high/signInRisk=none+low+medium"))
+            .unwrap();
+        assert_eq!(high.sign_in_case().user_risk.as_deref(), Some("high"));
+        // No dimension named: unchanged.
+        assert_eq!(split_risk(base.clone(), &[], &[], 10_000).unwrap(), base);
+        let err = split_risk(base.clone(), &u, &s, base.len() * 4 - 1).unwrap_err();
+        assert_eq!((err.cases, err.risk_classes), (base.len() * 4, (2, 2)));
+        assert!(err
+            .to_string()
+            .contains("2 user-risk and 2 sign-in-risk classes"));
     }
 
     #[test]
