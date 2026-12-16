@@ -951,6 +951,9 @@ pub struct FixItem {
     pub why: String,
     /// The badge text, for example `2 people locked out otherwise`.
     pub badge: String,
+    /// Whether at least one sign-in in this item would be blocked. A fix-first item that is
+    /// not one only removes a new sign-in prompt and is listed after the ones that unblock.
+    pub unblocks: bool,
     /// Distinct people in this item.
     pub people_count: usize,
     pub sign_ins: usize,
@@ -982,13 +985,23 @@ pub struct WhoRow {
 #[serde(rename_all = "camelCase")]
 pub struct FixesView {
     /// The verdict sentence, for example `2 people would lose access; do these 2 things first`.
+    /// "Lose access" means blocked only.
     pub verdict: String,
     pub verdict_key: &'static str,
     pub symbol: &'static str,
-    /// Distinct people across the fix-first and needs-a-look items (N).
+    /// The prompt sentence, for example `1 person would get a new sign-in prompt (MFA or
+    /// device check)`: the people who are only prompted, never blocked.
+    pub prompt: String,
+    /// Distinct people with at least one would-block sign-in in a fix-first or needs-a-look
+    /// item (N). An unexplained block counts.
     pub affected_people: usize,
-    /// The fix-first items (M).
+    /// Distinct people in the fix-first and needs-a-look items who are only prompted (P).
+    /// Nobody is in both N and P.
+    pub prompted_people: usize,
+    /// The fix-first items that unblock someone (M).
     pub fix_first_items: usize,
+    /// The fix-first items that only remove a new sign-in prompt.
+    pub prompt_only_items: usize,
     pub needs_a_look_items: usize,
     /// Caveats from the readiness counts (days of data, an incomplete read).
     pub notes: Vec<String>,
@@ -1052,7 +1065,8 @@ fn distinct_people<'a>(groups: impl Iterator<Item = &'a Group>) -> usize {
 /// The fix list: `groups[]` grouped by (cause row id, policy id). Two cause rows with the same
 /// fix wording but different ids stay two items. Every unexplained or ambiguous pattern is its
 /// own "needs a look" item. Order: fix-first, then needs-a-look, then intended; within a kind,
-/// most people first; within an item, most blocked first.
+/// the items that unblock someone before the ones that only remove a prompt, then most people
+/// first; within an item, most blocked first.
 pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
     // The grouping key: kind rank, cause id, policy id, and the position for the one-per-pattern
     // kinds (None for a cause row, so its patterns merge).
@@ -1153,6 +1167,7 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
                 title,
                 why,
                 badge,
+                unblocks: would_block > 0,
                 people_count,
                 sign_ins,
                 would_block,
@@ -1165,6 +1180,7 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
     items.sort_by(|a, b| {
         kind_rank(a.kind)
             .cmp(&kind_rank(b.kind))
+            .then(b.unblocks.cmp(&a.unblocks))
             .then(b.people_count.cmp(&a.people_count))
             .then(b.would_block.cmp(&a.would_block))
             .then(a.cause_id.cmp(&b.cause_id))
@@ -1174,17 +1190,39 @@ pub fn fix_list(r: &RehearsalReport) -> Vec<FixItem> {
     items
 }
 
-/// The verdict sentence: N counts DISTINCT people across the fix-first and needs-a-look items
-/// (a person in two items counts once); M is the number of fix-first items.
-pub fn verdict_sentence(items: &[FixItem]) -> String {
-    let n = items
+/// The people in the fix-first and needs-a-look items, split: the ones with at least one
+/// would-block sign-in (N, "would lose access") and the ones who are only prompted (P). A
+/// person blocked in one item and prompted in another is in N only.
+pub fn blocked_and_prompted_people(items: &[FixItem]) -> (usize, usize) {
+    let mut blocked = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for p in items
         .iter()
         .filter(|it| it.kind != "intended")
-        .flat_map(|it| it.people.iter().map(|p| p.user_id.as_str()))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
-    let m = items.iter().filter(|it| it.kind == "fix-first").count();
-    let k = items.iter().filter(|it| it.kind == "needs-a-look").count();
+        .flat_map(|it| it.people.iter())
+    {
+        seen.insert(p.user_id.as_str());
+        if p.would_block > 0 {
+            blocked.insert(p.user_id.as_str());
+        }
+    }
+    (blocked.len(), seen.len() - blocked.len())
+}
+
+/// The verdict sentence: N counts DISTINCT people with a would-block sign-in across the
+/// fix-first and needs-a-look items (a person in two items counts once; a prompt-only person
+/// is not in N); M is the number of fix-first items that unblock someone. Blocked only: a new
+/// MFA or device prompt is not losing access, so it goes in the prompt sentence instead.
+pub fn verdict_sentence(items: &[FixItem]) -> String {
+    let (n, _) = blocked_and_prompted_people(items);
+    let m = items
+        .iter()
+        .filter(|it| it.kind == "fix-first" && it.unblocks)
+        .count();
+    let k = items
+        .iter()
+        .filter(|it| it.kind == "needs-a-look" && it.unblocks)
+        .count();
     match (n, m, k) {
         (0, _, _) => "Nobody would lose access; nothing to do first".to_string(),
         (n, 0, k) => format!(
@@ -1196,9 +1234,25 @@ pub fn verdict_sentence(items: &[FixItem]) -> String {
             }
         ),
         (n, m, _) => format!(
-            "{} would lose access; do these {} first",
+            "{} would lose access; do {} first",
             people(n),
-            plural(m, "thing", "things")
+            match m {
+                1 => "this 1 thing".to_string(),
+                m => format!("these {m} things"),
+            }
+        ),
+    }
+}
+
+/// The prompt sentence: P counts DISTINCT people in the fix-first and needs-a-look items who
+/// would only be asked for MFA or a device check, never blocked.
+pub fn prompt_sentence(items: &[FixItem]) -> String {
+    let (_, p) = blocked_and_prompted_people(items);
+    match p {
+        0 => "Nobody would get a new sign-in prompt (MFA or device check)".to_string(),
+        p => format!(
+            "{} would get a new sign-in prompt (MFA or device check)",
+            people(p)
         ),
     }
 }
@@ -1225,8 +1279,11 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
             verdict: "No sign-in rehearsal in this report".into(),
             verdict_key: "notDecided",
             symbol: "?",
+            prompt: String::new(),
             affected_people: 0,
+            prompted_people: 0,
             fix_first_items: 0,
+            prompt_only_items: 0,
             needs_a_look_items: 0,
             notes: vec![
                 "This report was built without sign-ins, so there is no fix list. The Details \
@@ -1318,16 +1375,22 @@ pub fn fixes_view(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) 
             plural(n, "enabled account", "enabled accounts")
         ),
     };
-    let affected_people = who
-        .iter()
-        .filter(|w| w.items.iter().any(|n| items[n - 1].kind != "intended"))
-        .count();
+    let (affected_people, prompted_people) = blocked_and_prompted_people(&items);
     FixesView {
         verdict: verdict_sentence(&items),
         verdict_key: sw.key,
         symbol: sw.symbol,
+        prompt: prompt_sentence(&items),
         affected_people,
-        fix_first_items: items.iter().filter(|it| it.kind == "fix-first").count(),
+        prompted_people,
+        fix_first_items: items
+            .iter()
+            .filter(|it| it.kind == "fix-first" && it.unblocks)
+            .count(),
+        prompt_only_items: items
+            .iter()
+            .filter(|it| it.kind == "fix-first" && !it.unblocks)
+            .count(),
         needs_a_look_items: items.iter().filter(|it| it.kind == "needs-a-look").count(),
         notes,
         not_read: not_read_sentence(&r.not_read),

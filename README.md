@@ -236,11 +236,14 @@ scripts off, the static tables still render, and the CSV files hold every row.
 The page is six tabs. With scripts off there are no tabs: every section is on the page in
 order under its own heading. The keyboard works on the tab bar (arrow keys, Home, End).
 
-- **Fixes** (opens first): one sentence says how many people would lose access when the
-  report-only policies are turned on, and how many things to do first. Under it, the to-do
-  list: each fix once, with why it is needed, which policy it belongs to, and every person,
-  app and device it unblocks. Patterns the tool cannot explain are "needs a look" items; blocks
-  that are the point of the policy come last as "intended". Then **Who is affected**, each
+- **Fixes** (opens first): one sentence says how many people would lose access (be blocked,
+  including blocks the tool cannot explain) when the report-only policies are turned on, and
+  how many things to do first. A second sentence says how many people would only get a new
+  sign-in prompt (MFA or device check); nobody is counted in both. Under them, the to-do list:
+  each fix once, with why it is needed, which policy it belongs to, and every person, app and
+  device it unblocks. Fixes that unblock someone come first, then fixes that only remove a
+  prompt. Patterns the tool cannot explain are "needs a look" items; blocks that are the point
+  of the policy come last as "intended". Then **Who is affected**, each
   person once with their item numbers, and a last row for everyone else. The sentence under the
   verdict says which sign-in fields could not be read.
 - **Before / After**: coming next. It will show every sign-in path people actually used, with

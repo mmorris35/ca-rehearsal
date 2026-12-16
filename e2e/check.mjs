@@ -81,6 +81,9 @@ function ok(name) { passed += 1; console.log("ok -", name); }
   // has one row per report-only policy. Every expected value is the embedded overview's.
   const fx = cov.overview.fixes;
   assert.equal((await page.locator("#fx-verdict .big").textContent()).trim(), `${fx.symbol} ${fx.verdict}`);
+  if (rep) { assert.equal((await page.locator("#fx-prompt").textContent()).trim(), fx.prompt, "the prompt line is the library's"); }
+  assert.equal(await page.locator("#fx-list > ol > li.fixitem.fix-first:not(.prompt-only)").count(), fx.fixFirstItems);
+  assert.equal(await page.locator("#fx-list > ol > li.fixitem.prompt-only").count(), fx.promptOnlyItems);
   assert.equal(await page.locator("#fx-list > ol > li.fixitem").count(), fx.items.length);
   assert.equal(await page.locator("#fx-who tbody tr:not(.else)").count(), fx.who.length);
   if (fx.items.length) {

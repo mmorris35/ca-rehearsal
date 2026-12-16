@@ -424,6 +424,7 @@ body{background:#ffffff}\
 .panel-title{margin:0.2em 0 0.4em}\
 ol.fixes{padding-left:1.4em}.fixitem{border-left:6px solid #b3001b;padding:0.5em 1em;margin:0.8em 0;background:#fafafa;border-radius:0 6px 6px 0}\
 .fixitem.intended{border-left-color:#1b6e3a}.fixitem.needs-a-look{border-left-color:#6b6b6b}\
+.fixitem.prompt-only{border-left-color:#b36b00}\
 .fixitem h4{margin:0 0 0.3em;font-size:1.1em}.fixitem p.why{margin:0.2em 0;color:#444}\
 .fixitem ul.who{margin:0.4em 0 0;padding-left:1.2em}\
 .badge{display:inline-block;font-size:0.8em;font-weight:600;padding:0 0.5em;border-radius:999px;border:1px solid currentColor;margin-left:0.5em;vertical-align:middle}\
@@ -1298,6 +1299,12 @@ pub fn fixes_html(v: &overview::FixesView) -> String {
         html_escape(v.symbol),
         html_escape(&v.verdict)
     );
+    if !v.prompt.is_empty() {
+        s.push_str(&format!(
+            "<p class=\"lead\" id=\"fx-prompt\">{}</p>\n",
+            html_escape(&v.prompt)
+        ));
+    }
     for n in &v.notes {
         s.push_str(&format!("<p>{}</p>\n", html_escape(n)));
     }
@@ -1311,14 +1318,20 @@ pub fn fixes_html(v: &overview::FixesView) -> String {
     if !v.items.is_empty() {
         s.push_str(
             "<section class=\"ov\" id=\"fx-list\"><h3>To do before you turn these on</h3>\n\
-             <p class=\"lead\">Each fix once, with everyone it unblocks. Fixes first, then what \
-             needs a look, then the blocks you intended.</p>\n<ol class=\"fixes\">\n",
+             <p class=\"lead\">Each fix once, with everyone it unblocks. Fixes that unblock \
+             someone first, then fixes that only remove a new sign-in prompt, then what needs a \
+             look, then the blocks you intended.</p>\n<ol class=\"fixes\">\n",
         );
         for it in &v.items {
             s.push_str(&format!(
-                "<li class=\"fixitem {}\"><h4>{}<span class=\"badge\">{}</span></h4>\n\
+                "<li class=\"fixitem {}{}\"><h4>{}<span class=\"badge\">{}</span></h4>\n\
                  <p class=\"why\">Why: {}</p>\n<p class=\"why\">Policy: {}</p>\n<ul class=\"who\">\n",
                 it.kind,
+                if it.kind == "fix-first" && !it.unblocks {
+                    " prompt-only"
+                } else {
+                    ""
+                },
                 html_escape(&it.title),
                 html_escape(&it.badge),
                 html_escape(&it.why),

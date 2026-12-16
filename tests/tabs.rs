@@ -5,7 +5,8 @@
 
 use ca_rehearsal::coverage::CoverageReport;
 use ca_rehearsal::overview::{
-    fix_list, fixes_view, not_read_sentence, policy_rows, verdict_sentence, FixItem, FixesView,
+    blocked_and_prompted_people, fix_list, fixes_view, not_read_sentence, policy_rows,
+    prompt_sentence, verdict_sentence, FixItem, FixesView,
 };
 use ca_rehearsal::rehearsal::{CauseMatch, Explanation, Group};
 use ca_rehearsal::report::{csp_hash, html_escape, report_html, report_html_with_rehearsal, TABS};
@@ -127,6 +128,17 @@ fn items_check(items: &[FixItem], r: &RehearsalReport) -> Result<(), String> {
                 items[n - 1].kind
             ));
         }
+        if it.unblocks != (it.would_block > 0) {
+            return Err(format!(
+                "item {n}: unblocks does not match its blocked count"
+            ));
+        }
+        if n > 0 && items[n - 1].kind == it.kind && !items[n - 1].unblocks && it.unblocks {
+            return Err(format!(
+                "item {n} unblocks someone but comes after a prompt-only {} item",
+                it.kind
+            ));
+        }
     }
     let counted: BTreeSet<usize> = r
         .groups
@@ -141,31 +153,86 @@ fn items_check(items: &[FixItem], r: &RehearsalReport) -> Result<(), String> {
     Ok(())
 }
 
-/// Check 2: the N in the verdict sentence equals the number of distinct people in the fix-first
-/// and needs-a-look items, and "Who is affected" lists each person once.
+/// Check 2: the N in the verdict sentence equals the number of distinct people with a
+/// would-block sign-in in the fix-first and needs-a-look items (blocked only; an unexplained
+/// block counts); the P in the prompt sentence equals the distinct people in those items who
+/// are only prompted; nobody is in both; M counts the fix-first items that unblock someone;
+/// and "Who is affected" lists each person once.
 fn verdict_n_check(v: &FixesView) -> Result<(), String> {
-    let distinct: BTreeSet<&str> = v
+    let mut blocked: BTreeSet<&str> = BTreeSet::new();
+    let mut prompted: BTreeSet<&str> = BTreeSet::new();
+    for p in v
         .items
         .iter()
         .filter(|it| it.kind != "intended")
-        .flat_map(|it| it.people.iter().map(|p| p.user_id.as_str()))
-        .collect();
-    let first = v.verdict.split_whitespace().next().unwrap_or("");
-    let n: usize = if first == "Nobody" {
-        0
-    } else {
-        first
-            .parse()
-            .map_err(|_| format!("verdict does not start with a count: {}", v.verdict))?
+        .flat_map(|it| it.people.iter())
+    {
+        if p.would_block > 0 {
+            blocked.insert(p.user_id.as_str());
+        } else {
+            prompted.insert(p.user_id.as_str());
+        }
+    }
+    let prompted: BTreeSet<&str> = prompted.difference(&blocked).copied().collect();
+    let count = |sentence: &str| -> Result<usize, String> {
+        let first = sentence.split_whitespace().next().unwrap_or("");
+        if first == "Nobody" {
+            Ok(0)
+        } else {
+            first
+                .parse()
+                .map_err(|_| format!("sentence does not start with a count: {sentence}"))
+        }
     };
-    if n != distinct.len() {
+    let n = count(&v.verdict)?;
+    if n != blocked.len() {
         return Err(format!(
-            "the verdict says {n} people; {} distinct people are in the items",
-            distinct.len()
+            "the verdict says {n} people; {} distinct people would be blocked in the items",
+            blocked.len()
         ));
     }
-    if v.affected_people != distinct.len() {
-        return Err("affected_people is not the distinct count".into());
+    if v.affected_people != blocked.len() {
+        return Err("affected_people is not the distinct blocked count".into());
+    }
+    let p = count(&v.prompt)?;
+    if p != prompted.len() {
+        return Err(format!(
+            "the prompt line says {p} people; {} distinct people are only prompted",
+            prompted.len()
+        ));
+    }
+    if v.prompted_people != prompted.len() {
+        return Err("prompted_people is not the distinct prompt-only count".into());
+    }
+    if blocked.intersection(&prompted).next().is_some() {
+        return Err("a person is in both N and P".into());
+    }
+    let m = v
+        .items
+        .iter()
+        .filter(|it| it.kind == "fix-first" && it.would_block > 0)
+        .count();
+    if v.fix_first_items != m {
+        return Err(format!(
+            "fix_first_items is {}; {m} fix-first items unblock someone",
+            v.fix_first_items
+        ));
+    }
+    if let Some(rest) = v.verdict.strip_suffix(" first").filter(|_| n > 0) {
+        let said: usize = rest
+            .rsplit(' ')
+            .find_map(|w| w.parse().ok())
+            .ok_or("the verdict names no item count")?;
+        let look = v
+            .items
+            .iter()
+            .filter(|it| it.kind == "needs-a-look" && it.would_block > 0)
+            .count();
+        if said != if m > 0 { m } else { look } {
+            return Err(format!(
+                "the verdict says {said} things first; {m} fix-first items unblock someone"
+            ));
+        }
     }
     let ids: BTreeSet<&str> = v.who.iter().map(|w| w.user_id.as_str()).collect();
     if ids.len() != v.who.len() {
@@ -316,6 +383,11 @@ fn fix_items_equal_the_groups_they_were_built_from() {
     assert_eq!(items[0].badge, "1 person locked out otherwise");
     assert_eq!(items[1].cause_id, "managed-not-compliant");
     assert_eq!(items[1].badge, "1 person asked for MFA otherwise");
+    assert_eq!(
+        items.iter().map(|it| it.unblocks).collect::<Vec<_>>(),
+        [true, false, true, true],
+        "the MFA-only fix is the one item that unblocks nobody"
+    );
     assert_eq!(items[2].cause_id, "unexplained");
     assert_eq!(items[2].group_indexes, vec![5]);
     assert!(items[2].title.starts_with("Decide:"));
@@ -386,9 +458,21 @@ fn verdict_and_could_not_be_read_sentences_come_from_the_library() {
     let v = fixes_view(&c, Some(&r));
     assert_eq!(
         v.verdict,
-        "2 people would lose access; do these 2 things first"
+        "1 person would lose access; do this 1 thing first"
     );
-    assert_eq!((v.affected_people, v.fix_first_items), (2, 2));
+    assert_eq!(
+        v.prompt,
+        "1 person would get a new sign-in prompt (MFA or device check)"
+    );
+    assert_eq!(
+        (
+            v.affected_people,
+            v.prompted_people,
+            v.fix_first_items,
+            v.prompt_only_items
+        ),
+        (1, 1, 1, 1)
+    );
     assert_eq!(v.verdict_key, "no", "the readiness verdict's colour");
     assert_eq!(
         v.not_read,
@@ -401,6 +485,10 @@ fn verdict_and_could_not_be_read_sentences_come_from_the_library() {
     );
     let fixes = panel(&html, "fixes");
     assert!(fixes.contains(&html_escape(&v.verdict)));
+    assert!(fixes.contains(&format!(
+        "<p class=\"lead\" id=\"fx-prompt\">{}</p>",
+        html_escape(&v.prompt)
+    )));
     assert!(fixes.contains(&html_escape(&v.not_read)));
     assert!(fixes.contains("1 item is the block you intended and needs nothing."));
     // Zero and no-rehearsal cases.
@@ -408,8 +496,13 @@ fn verdict_and_could_not_be_read_sentences_come_from_the_library() {
         verdict_sentence(&[]),
         "Nobody would lose access; nothing to do first"
     );
+    assert_eq!(
+        prompt_sentence(&[]),
+        "Nobody would get a new sign-in prompt (MFA or device check)"
+    );
     let none = fixes_view(&c, None);
     assert_eq!(none.verdict, "No sign-in rehearsal in this report");
+    assert!(none.prompt.is_empty());
     assert!(none.items.is_empty() && none.who.is_empty());
 }
 
@@ -418,8 +511,9 @@ fn verdict_n_counts_distinct_people_including_a_needs_a_look_person() {
     let (c, r) = reports();
     let v = fixes_view(&c, Some(&r));
     verdict_n_check(&v).unwrap();
-    // user.two is in the unmanaged-device fix AND in the needs-a-look item: the sum of the
-    // non-intended items' people is one higher than N.
+    // user.two is in the unmanaged-device fix AND in the needs-a-look item (an unexplained
+    // block): one person in N. user.three is only asked for MFA: in P, not N. The sum of the
+    // non-intended items' people is 3; N is 1.
     let summed: usize = v
         .items
         .iter()
@@ -427,7 +521,7 @@ fn verdict_n_counts_distinct_people_including_a_needs_a_look_person() {
         .map(|it| it.people_count)
         .sum();
     assert_eq!(summed, 3);
-    assert_eq!(v.affected_people, 2);
+    assert_eq!((v.affected_people, v.prompted_people), (1, 1));
     let look = v.items.iter().find(|it| it.kind == "needs-a-look").unwrap();
     assert_eq!(look.people[0].user_name, "user.two@example.invalid");
     let two = v
@@ -445,6 +539,124 @@ fn verdict_n_counts_distinct_people_including_a_needs_a_look_person() {
     assert!(v
         .everyone_else
         .starts_with("Everyone else (2 enabled accounts)"));
+}
+
+/// A fix item built by hand: one person with the given blocked and prompted counts.
+fn item(
+    kind: &'static str,
+    cause_id: &str,
+    user: &str,
+    would_block: usize,
+    would_challenge: usize,
+) -> FixItem {
+    FixItem {
+        kind,
+        cause_id: cause_id.into(),
+        policy_id: "p".into(),
+        policy_name: "Policy".into(),
+        title: String::new(),
+        why: String::new(),
+        badge: String::new(),
+        unblocks: would_block > 0,
+        people_count: 1,
+        sign_ins: would_block + would_challenge,
+        would_block,
+        would_challenge,
+        group_indexes: Vec::new(),
+        people: vec![ca_rehearsal::overview::FixPerson {
+            user_id: user.into(),
+            user_name: user.into(),
+            app: "App".into(),
+            device: "device".into(),
+            sign_ins: would_block + would_challenge,
+            would_block,
+            would_challenge,
+            text: String::new(),
+        }],
+    }
+}
+
+#[test]
+fn blocked_only_in_n_prompt_only_in_p_and_an_unexplained_block_is_in_n() {
+    // The fixture: user.three is MFA-only (in P, not N); user.two is blocked by a fix-first
+    // item and by an unexplained pattern (in N once).
+    let (c, r) = reports();
+    let v = fixes_view(&c, Some(&r));
+    verdict_n_check(&v).unwrap();
+    assert_eq!((v.affected_people, v.prompted_people), (1, 1));
+    let three = v
+        .who
+        .iter()
+        .find(|w| w.user_name == "user.three@example.invalid")
+        .unwrap();
+    assert_eq!((three.would_block, three.would_challenge), (0, 1));
+    // By hand: a person with both a block and a prompt is in N only.
+    let both = [
+        item("fix-first", "a", "u1", 1, 0),
+        item("fix-first", "b", "u1", 0, 2),
+    ];
+    assert_eq!(blocked_and_prompted_people(&both), (1, 0));
+    assert_eq!(
+        verdict_sentence(&both),
+        "1 person would lose access; do this 1 thing first"
+    );
+    // An unexplained block alone is in N, and the verdict asks for a look.
+    let unexplained = [item("needs-a-look", "unexplained", "u2", 1, 0)];
+    assert_eq!(blocked_and_prompted_people(&unexplained), (1, 0));
+    assert_eq!(
+        verdict_sentence(&unexplained),
+        "1 person would lose access; look at this 1 thing first"
+    );
+    // Prompt-only people never reach N, even across two items.
+    let prompted = [
+        item("fix-first", "a", "u3", 0, 1),
+        item("needs-a-look", "unexplained", "u4", 0, 1),
+    ];
+    assert_eq!(blocked_and_prompted_people(&prompted), (0, 2));
+    assert_eq!(
+        verdict_sentence(&prompted),
+        "Nobody would lose access; nothing to do first"
+    );
+    assert_eq!(
+        prompt_sentence(&prompted),
+        "2 people would get a new sign-in prompt (MFA or device check)"
+    );
+}
+
+#[test]
+fn m_counts_only_unblocking_fixes_and_mfa_only_fixes_render_under_the_prompt_line() {
+    let (html, c, r) = page();
+    let v = fixes_view(&c, Some(&r));
+    // Two fix-first items; only the unmanaged-device one unblocks anyone, so M is 1.
+    assert_eq!(
+        v.items.iter().filter(|it| it.kind == "fix-first").count(),
+        2
+    );
+    assert_eq!((v.fix_first_items, v.prompt_only_items), (1, 1));
+    assert!(
+        v.verdict.ends_with("do this 1 thing first"),
+        "{}",
+        v.verdict
+    );
+    // The MFA-only fix is still in the list, after the unblocking fix and under the prompt line.
+    let fixes = panel(&html, "fixes");
+    let prompt_at = fixes.find("id=\"fx-prompt\"").expect("the prompt line");
+    let unblocking_at = fixes
+        .find("<li class=\"fixitem fix-first\">")
+        .expect("the unblocking fix");
+    let mfa_at = fixes
+        .find("<li class=\"fixitem fix-first prompt-only\">")
+        .expect("the MFA-only fix");
+    assert!(prompt_at < unblocking_at && unblocking_at < mfa_at);
+    assert!(fixes[mfa_at..].contains("1 person asked for MFA otherwise"));
+    // By hand: a prompt-only fix listed before an unblocking one fails the items check.
+    let (_, r) = reports();
+    let mut items = fix_list(&r);
+    items.swap(0, 1);
+    assert_eq!(
+        items_check(&items, &r),
+        Err("item 1 unblocks someone but comes after a prompt-only fix-first item".into())
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -652,10 +864,58 @@ fn mutant_verdict_summing_item_counts_is_caught_by_verdict_n_check() {
         .filter(|it| it.kind != "intended")
         .map(|it| it.people_count)
         .sum();
-    v.verdict = format!("{summed} people would lose access; do these 2 things first");
+    v.verdict = format!("{summed} people would lose access; do this 1 thing first");
     assert_eq!(
         verdict_n_check(&v),
-        Err("the verdict says 3 people; 2 distinct people are in the items".into())
+        Err("the verdict says 3 people; 1 distinct people would be blocked in the items".into())
+    );
+}
+
+#[test]
+fn mutant_counting_a_prompt_only_person_in_n_is_caught_by_verdict_n_check() {
+    let (c, r) = reports();
+    let mut v = fixes_view(&c, Some(&r));
+    verdict_n_check(&v).unwrap();
+    // The mutant: N counts everyone in the non-intended items, prompted or blocked (the
+    // pre-ruling behaviour), so user.three joins user.two.
+    let everyone: BTreeSet<&str> = v
+        .items
+        .iter()
+        .filter(|it| it.kind != "intended")
+        .flat_map(|it| it.people.iter().map(|p| p.user_id.as_str()))
+        .collect();
+    assert_eq!(everyone.len(), 2);
+    v.verdict = format!(
+        "{} people would lose access; do this 1 thing first",
+        everyone.len()
+    );
+    assert_eq!(
+        verdict_n_check(&v),
+        Err("the verdict says 2 people; 1 distinct people would be blocked in the items".into())
+    );
+    // The same mutant on the counts alone.
+    let (c, r) = reports();
+    let mut v = fixes_view(&c, Some(&r));
+    v.affected_people = 2;
+    assert_eq!(
+        verdict_n_check(&v),
+        Err("affected_people is not the distinct blocked count".into())
+    );
+    // And a prompt line that counts a blocked person.
+    let (c, r) = reports();
+    let mut v = fixes_view(&c, Some(&r));
+    v.prompt = "2 people would get a new sign-in prompt (MFA or device check)".into();
+    assert_eq!(
+        verdict_n_check(&v),
+        Err("the prompt line says 2 people; 1 distinct people are only prompted".into())
+    );
+    // And M counting the MFA-only fix.
+    let (c, r) = reports();
+    let mut v = fixes_view(&c, Some(&r));
+    v.verdict = "1 person would lose access; do these 2 things first".into();
+    assert_eq!(
+        verdict_n_check(&v),
+        Err("the verdict says 2 things first; 1 fix-first items unblock someone".into())
     );
 }
 
