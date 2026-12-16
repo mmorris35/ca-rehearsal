@@ -65,6 +65,7 @@ fn run(sign_ins: &[Value], read: ReadStatus, causes: &[Cause], min_days: u32) ->
         causes,
         &FieldTable::from_data(),
         min_days,
+        &ca_rehearsal::StrengthCatalog::default(),
     )
     .unwrap()
 }
@@ -130,6 +131,7 @@ fn unknown_future_value_is_refused_by_name() {
         &default_causes(),
         &FieldTable::from_data(),
         7,
+        &ca_rehearsal::StrengthCatalog::default(),
     )
     .unwrap_err();
     assert_eq!(
@@ -451,6 +453,7 @@ fn unconfirmed_columns_are_not_read() {
         &default_causes(),
         &table,
         7,
+        &ca_rehearsal::StrengthCatalog::default(),
     )
     .unwrap();
     let mut values: Vec<&Column> = r.groups.iter().map(|g| &g.key.compliant_network).collect();
@@ -486,6 +489,7 @@ fn csv_formula_cell_is_inert_and_html_is_escaped() {
         &default_causes(),
         &FieldTable::from_data(),
         7,
+        &ca_rehearsal::StrengthCatalog::default(),
     )
     .unwrap();
     let csv = groups_csv(&r);
@@ -540,6 +544,7 @@ fn grouping_is_independent_of_the_input_order() {
             &default_causes(),
             &FieldTable::from_data(),
             7,
+            &ca_rehearsal::StrengthCatalog::default(),
         )
         .unwrap();
         (groups_csv(&r), rehearsal_json(&r))

@@ -428,7 +428,18 @@ ol.fixes{padding-left:1.4em}.fixitem{border-left:6px solid #b3001b;padding:0.5em
 .fixitem h4{margin:0 0 0.3em;font-size:1.1em}.fixitem p.why{margin:0.2em 0;color:#444}\
 .fixitem ul.who{margin:0.4em 0 0;padding-left:1.2em}\
 .badge{display:inline-block;font-size:0.8em;font-weight:600;padding:0 0.5em;border-radius:999px;border:1px solid currentColor;margin-left:0.5em;vertical-align:middle}\
-tr.else td{color:#444}";
+tr.else td{color:#444}\
+.big-line{font-size:1.3em;font-weight:bold;margin:0.2em 0 0.4em}\
+td.end .sw,.tile .sw{display:inline-block;min-width:1.6em;text-align:center;padding:0 0.3em;border-radius:3px;font-weight:bold}\
+tr.path.same td{color:#444}\
+.tiles{list-style:none;padding:0;margin:0.4em 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(22em,1fr));gap:0.8em}\
+.tile{border:1px solid #c8c8c8;border-radius:6px;padding:0.6em 0.8em;border-left-width:8px}\
+.tile h4{margin:0 0 0.2em;font-size:1.05em}.tile .sum{margin:0 0 0.3em;color:#444}\
+.tile .today,.tile .withon{margin:0.3em 0}.tile .lbl{color:#444}\
+.tile .fix{background:#f4f8ff;border-left:3px solid #1f5fa8;padding:0.2em 0.5em;margin:0.3em 0 0}\
+.tile.st-red,.tile.none.st-grey{border-left-color:#b3001b}.tile.none.st-grey{border-left-color:#6b6b6b}\
+.person h3{margin:0.8em 0 0.2em}\
+.pp-js .tile .withon{display:none}.pp-js.on .tile .withon{display:block}.pp-js.on .tile .today{display:none}";
 
 /// The one inline style: the fixed rules, then one class per outcome and verdict swatch
 /// (`.oc-<key>`: the fill and the text colour on it), written from the library's palette.
@@ -564,6 +575,39 @@ const SCRIPT: &str = r##"(function () {
     var initial = tabs.filter(function (t) { return t.getAttribute("aria-selected") === "true"; })[0] || tabs[0];
     tablist.classList.remove("hide");
     selectTab(initial, false);
+  }
+
+  // ---- Before / After: every row was written by the library with its person id and whether it
+  // changes; this only hides rows. Nothing here reads or writes an ending or a count.
+  var baBody = byId("ba-body"), baPerson = byId("ba-person"), baAll = byId("ba-all");
+  if (baBody && baPerson && baAll) {
+    var baRows = Array.prototype.slice.call(baBody.querySelectorAll("tr.path"));
+    var baRender = function () {
+      var who = baPerson.value, all = baAll.checked;
+      baRows.forEach(function (tr) {
+        var ok = (!who || tr.getAttribute("data-user") === who) && (all || tr.classList.contains("changed"));
+        tr.classList.toggle("hide", !ok);
+      });
+    };
+    baPerson.addEventListener("change", baRender);
+    baAll.addEventListener("change", baRender);
+    baRender();
+  }
+
+  // ---- People: one person's section shown at a time, and one of the two endings the library
+  // wrote into every tile. This only toggles classes and the hidden attribute.
+  var ppPanel = byId("panel-people"), ppPerson = byId("pp-person"), ppOn = byId("pp-on");
+  if (ppPanel && ppPerson && ppOn) {
+    var ppSections = Array.prototype.slice.call(ppPanel.querySelectorAll("section.person"));
+    ppPanel.classList.add("pp-js");
+    var ppRender = function () {
+      var who = ppPerson.value;
+      ppSections.forEach(function (sec) { sec.hidden = sec.getAttribute("data-user") !== who; });
+      ppPanel.classList.toggle("on", ppOn.checked);
+    };
+    ppPerson.addEventListener("change", ppRender);
+    ppOn.addEventListener("change", ppRender);
+    ppRender();
   }
 
   // ---- The groups: the static rows the library wrote, filtered, sorted and expanded in place.
@@ -1023,17 +1067,14 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str(&panel_open(TABS[0]));
     s.push_str(&fixes_html(&ov.fixes));
     s.push_str("</section>\n");
-    // (2) and (3): placeholders until the next build step fills them.
+    // (2) Before / After: one row per observed sign-in path, both endings.
     s.push_str(&panel_open(TABS[1]));
-    s.push_str(
-        "<p>Coming next: one row per sign-in path people actually used, with what happens today \
-         and what would happen with the report-only policies turned on.</p>\n</section>\n",
-    );
+    s.push_str(&before_after_html(&ov.before_after));
+    s.push_str("</section>\n");
+    // (3) People: one person at a time, one tile per observed path.
     s.push_str(&panel_open(TABS[2]));
-    s.push_str(
-        "<p>Coming next: pick one person and see every way they sign in, today and with the \
-         report-only policies turned on.</p>\n</section>\n",
-    );
+    s.push_str(&people_html(&ov.people));
+    s.push_str("</section>\n");
     // (4) Policies.
     s.push_str(&panel_open(TABS[3]));
     s.push_str(&policies_html(rehearsal.map(|_| ov.policies.as_slice())));
@@ -1423,6 +1464,164 @@ pub fn policies_html(rows: Option<&[overview::PolicyRow]>) -> String {
         ));
     }
     s.push_str("</tbody></table>\n");
+    s
+}
+
+fn ending_cell(e: &overview::PathEnding) -> String {
+    format!(
+        "<td class=\"end st-{}\"><span class=\"sw oc-{}\">{}</span> {}</td>",
+        e.state,
+        e.key,
+        html_escape(e.symbol),
+        html_escape(&e.text)
+    )
+}
+
+/// The Before / After tab: the summary line, the person filter and the no-change toggle (both
+/// act on rows the library wrote), one row per observed path with Today and With-on, changed
+/// rows first. Static HTML; the script only hides rows.
+pub fn before_after_html(v: &overview::BeforeAfter) -> String {
+    let mut s = format!(
+        "<section class=\"ov\" id=\"ba-summary\"><p class=\"big-line\">{}</p>\n\
+         <p class=\"lead\">A sign-in path is one person on one kind of device in one app through \
+         one client, as actually seen in the sign-ins. Today is what the policies that are on \
+         require now; the next column is what every report-only policy, turned on, would \
+         require. \"Mixed\" means the sign-ins on that path end differently, and the row says \
+         which field decides.</p>\n",
+        html_escape(&v.summary)
+    );
+    if !v.rows.is_empty() {
+        s.push_str(&format!(
+            "<p id=\"ba-nochange\">{}</p>\n<p>{}</p>\n",
+            html_escape(&v.no_change_text),
+            html_escape(&v.not_seen_text)
+        ));
+        s.push_str(
+            "<div class=\"filters\"><label>Person <select id=\"ba-person\">\
+             <option value=\"\">everyone</option>",
+        );
+        for (id, name) in &v.people {
+            s.push_str(&format!(
+                "<option value=\"{}\">{}</option>",
+                html_escape(id),
+                html_escape(name)
+            ));
+        }
+        s.push_str(&format!(
+            "</select></label> <label><input type=\"checkbox\" id=\"ba-all\"> Show the {} \
+             that do not change</label></div>\n",
+            html_escape(&overview::plural(v.no_change_rows, "path", "paths"))
+        ));
+    } else if !v.not_seen_text.is_empty() {
+        s.push_str(&format!("<p>{}</p>\n", html_escape(&v.not_seen_text)));
+    }
+    s.push_str("</section>\n");
+    if v.rows.is_empty() {
+        return s;
+    }
+    s.push_str("<table id=\"ba-table\">\n<thead>");
+    s.push_str(&table_row(
+        &[
+            "Person".into(),
+            "App".into(),
+            "Device and client".into(),
+            "Sign-ins".into(),
+            "Today".into(),
+            "With the report-only policies on".into(),
+            "Fix".into(),
+        ],
+        true,
+    ));
+    s.push_str("</thead>\n<tbody id=\"ba-body\">\n");
+    for r in &v.rows {
+        s.push_str(&format!(
+            "<tr class=\"path {}\" data-user=\"{}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td>{}{}<td>{}</td></tr>\n",
+            if r.changed { "changed" } else { "same" },
+            html_escape(&r.user_id),
+            html_escape(&r.user_name),
+            html_escape(&r.app_name),
+            html_escape(&r.device_text),
+            r.sign_ins,
+            ending_cell(&r.today),
+            ending_cell(&r.with_on),
+            html_escape(if r.changed || !r.fix.is_empty() {
+                &r.fix
+            } else {
+                ""
+            })
+        ));
+    }
+    s.push_str("</tbody></table>\n");
+    s
+}
+
+/// The People tab: a person picker and the with-report-only toggle (both act on content the
+/// library wrote), then one section per person with one tile per observed path, each tile
+/// carrying both endings. Static HTML; the script only shows one person and one ending.
+pub fn people_html(v: &overview::People) -> String {
+    let mut s = String::from(
+        "<section class=\"ov\" id=\"pp-pick\"><p class=\"lead\">Pick a person to see every way \
+         they sign in. Green: signs in fine. Yellow: asked for MFA or a device check. Red: \
+         blocked, with the fix. Grey: the tool can't tell, and says why. \"Sometimes\" means the \
+         sign-ins on that path end differently.</p>\n<div class=\"filters\">\
+         <label>Person <select id=\"pp-person\">",
+    );
+    for p in &v.persons {
+        s.push_str(&format!(
+            "<option value=\"{}\">{}</option>",
+            html_escape(&p.user_id),
+            html_escape(&p.user_name)
+        ));
+    }
+    s.push_str(
+        "</select></label> <label><input type=\"checkbox\" id=\"pp-on\"> With the report-only \
+         policies on</label></div>\n</section>\n",
+    );
+    if v.persons.is_empty() {
+        s.push_str("<p>No enabled account and no sign-in: nobody to show.</p>\n");
+    }
+    for p in &v.persons {
+        s.push_str(&format!(
+            "<section class=\"person\" data-user=\"{}\"><h3>{}</h3>\n",
+            html_escape(&p.user_id),
+            html_escape(&p.user_name)
+        ));
+        if p.tiles.is_empty() {
+            s.push_str(&format!(
+                "<p class=\"tile st-grey none\">{}</p>\n",
+                html_escape(&p.none_text)
+            ));
+        } else {
+            s.push_str("<ul class=\"tiles\">\n");
+            for t in &p.tiles {
+                let side = |label: &str, cls: &str, e: &overview::PathEnding| {
+                    format!(
+                        "<div class=\"{cls} st-{}\"><span class=\"sw oc-{}\">{}</span> \
+                         <span class=\"lbl\">{label}:</span> {}{}</div>",
+                        e.state,
+                        e.key,
+                        html_escape(e.symbol),
+                        html_escape(&e.text),
+                        if e.mixed { " (sometimes)" } else { "" }
+                    )
+                };
+                s.push_str(&format!(
+                    "<li class=\"tile\"><h4>{}</h4><p class=\"sum\">{}</p>{}{}{}</li>\n",
+                    html_escape(&t.title),
+                    html_escape(&overview::plural(t.sign_ins, "sign-in", "sign-ins")),
+                    side("Today", "today", &t.today),
+                    side("With the report-only policies on", "withon", &t.with_on),
+                    if t.fix.is_empty() {
+                        String::new()
+                    } else {
+                        format!("<p class=\"fix\">Fix: {}</p>", html_escape(&t.fix))
+                    }
+                ));
+            }
+            s.push_str("</ul>\n");
+        }
+        s.push_str("</section>\n");
+    }
     s
 }
 

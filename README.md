@@ -246,10 +246,24 @@ order under its own heading. The keyboard works on the tab bar (arrow keys, Home
   of the policy come last as "intended". Then **Who is affected**, each
   person once with their item numbers, and a last row for everyone else. The sentence under the
   verdict says which sign-in fields could not be read.
-- **Before / After**: coming next. It will show every sign-in path people actually used, with
-  what happens today and what would happen with the report-only policies turned on.
-- **People**: coming next. It will show one person at a time: every way they sign in, today
-  and with the report-only policies on.
+- **Before / After**: one sentence says how many sign-in paths change for how many people when
+  the report-only policies are turned on, and how many of those become a lock-out. Under it, one
+  row per sign-in path people actually used (one person, one kind of device, one app, one
+  client), with **Today** and **With the report-only policies on** side by side and the fix from
+  the Details tables. Rows that change come first; the rows that do not change are counted
+  ("3 paths do not change: 2 people see no change", counting each person once) and shown on
+  request. A filter narrows the table to one person. When the sign-ins on one path end
+  differently (one risky, one not; one compliant device, one not), the row says "mixed" with the
+  count per ending and which field decides, never one ending for all. Which policies applied to
+  a sign-in comes from the sign-in log; what they add up to comes from the same combination
+  the coverage tables use. People with no sign-ins in the window are counted under the table
+  and nothing is said about them.
+- **People**: pick a person and see one tile per way they sign in (device and app). Green:
+  signs in fine. Yellow: asked for MFA or a device check. Red: blocked or cannot be met, with the
+  fix. Grey: the tool can't tell, and the tile says which policy or unread field it depends on.
+  "Sometimes" marks a path whose sign-ins end differently; the tile shows the worst case. A
+  switch shows the same tiles with the report-only policies on. A person with no sign-ins in
+  the window says so and is never shown green.
 - **Policies**: one row per report-only policy, as if that one policy alone were turned on:
   how many sign-ins it would block or send to MFA and how many people, and of those how many
   are intended, need a fix first, or need a look. A person hit by two policies is in both

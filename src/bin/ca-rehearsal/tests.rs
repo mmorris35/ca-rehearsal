@@ -1786,7 +1786,7 @@ fn the_rehearsal_fixture_is_not_ready() {
     );
     assert_eq!(r.intended, 3);
     assert_eq!(a.rehearsal.groups.len(), 7);
-    assert_eq!(a.rehearsal.sign_ins, 9);
+    assert_eq!(a.rehearsal.sign_ins, 13);
     assert_eq!(a.rehearsal.counted_sign_ins, 8);
     // Every report-only policy is listed; the admin-portal one has no group.
     let portal = a

@@ -10,7 +10,7 @@
     "intended": 3,
     "signInsRead": "complete"
   },
-  "signIns": 9,
+  "signIns": 13,
   "countedSignIns": 8,
   "coverage": "interactive user sign-ins only (the v1.0 sign-ins read); non-interactive, service principal and managed identity sign-ins are not read",
   "policies": [
@@ -311,6 +311,318 @@
     {
       "column": "namedLocation",
       "why": "The named-location result (beta networkLocationDetail) exists in the beta changelog, but its properties were not confirmed at build time. Not read."
+    }
+  ],
+  "paths": [
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a1",
+        "userName": "user.one@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e01",
+        "appName": "Example Mail",
+        "clientAppUsed": "IMAP",
+        "operatingSystem": "Windows 10"
+      },
+      "signIns": 2,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": {
+            "no": {
+              "policyId": "00000000-0000-4000-8000-0000000000f01",
+              "control": {
+                "kind": "mfa"
+              },
+              "reason": {
+                "kind": "legacyClient",
+                "clientAppType": "other"
+              }
+            }
+          },
+          "signIns": 2,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "blocked",
+          "signIns": 2,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a1",
+        "userName": "user.one@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e01",
+        "appName": "Example Mail",
+        "clientAppUsed": "Other clients",
+        "operatingSystem": null
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "nothingRequired",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "blocked",
+          "signIns": 1,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a1",
+        "userName": "user.one@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "operatingSystem": "Windows 10"
+      },
+      "signIns": 2,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 2,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 2,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a1",
+        "userName": "user.one@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e04",
+        "appName": "Example Chat",
+        "clientAppUsed": "Mobile Apps and Desktop clients",
+        "operatingSystem": "Windows 10"
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a2",
+        "userName": "user.two@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "operatingSystem": "MacOs"
+      },
+      "signIns": 2,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 2,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaPlusDevice",
+          "canBeMet": {
+            "no": {
+              "policyId": "00000000-0000-4000-8000-0000000000f03",
+              "control": {
+                "kind": "device",
+                "name": "compliantDevice"
+              },
+              "reason": {
+                "kind": "deviceNotCompliant",
+                "deviceState": "unmanaged"
+              }
+            }
+          },
+          "signIns": 2,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a2",
+        "userName": "user.two@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "operatingSystem": "Windows 11"
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaPlusDevice",
+          "canBeMet": {
+            "unknown": {
+              "path": "case.browser"
+            }
+          },
+          "signIns": 1,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a3",
+        "userName": "user.three@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e01",
+        "appName": "Example Mail",
+        "clientAppUsed": "Mobile Apps and Desktop clients",
+        "operatingSystem": "Windows 11"
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaPlusDevice",
+          "canBeMet": {
+            "no": {
+              "policyId": "00000000-0000-4000-8000-0000000000f03",
+              "control": {
+                "kind": "device",
+                "name": "compliantDevice"
+              },
+              "reason": {
+                "kind": "deviceNotCompliant",
+                "deviceState": "managedNotCompliant"
+              }
+            }
+          },
+          "signIns": 1,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a3",
+        "userName": "user.three@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e02",
+        "appName": "Example Portal",
+        "clientAppUsed": "Browser",
+        "operatingSystem": "Windows 11"
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaPlusDevice",
+          "canBeMet": {
+            "unknown": {
+              "path": "case.browser"
+            }
+          },
+          "signIns": 1,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a3",
+        "userName": "user.three@example.invalid",
+        "appId": "00000000-0000-4000-8000-0000000000e04",
+        "appName": "Example Chat",
+        "clientAppUsed": "Mobile Apps and Desktop clients",
+        "operatingSystem": "Windows 11"
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "mfaOnly",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ]
+    },
+    {
+      "key": {
+        "userId": "00000000-0000-4000-8000-0000000000a4",
+        "userName": "=HYPERLINK(\"http://example.invalid/x\")",
+        "appId": "00000000-0000-4000-8000-0000000000e03",
+        "appName": "<script>alert(1)</script>",
+        "clientAppUsed": "Exchange ActiveSync",
+        "operatingSystem": null
+      },
+      "signIns": 1,
+      "today": [
+        {
+          "outcome": "nothingRequired",
+          "canBeMet": "yes",
+          "signIns": 1,
+          "when": ""
+        }
+      ],
+      "withOn": [
+        {
+          "outcome": "blocked",
+          "signIns": 1,
+          "when": ""
+        }
+      ]
     }
   ]
 }

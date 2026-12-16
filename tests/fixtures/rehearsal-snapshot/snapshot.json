@@ -769,6 +769,298 @@
                     "enforcedSessionControls": []
                   }
                 ]
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b10",
+                "createdDateTime": "2026-12-08T09:30:00Z",
+                "userDisplayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a1",
+                "appId": "00000000-0000-4000-8000-0000000000e02",
+                "appDisplayName": "Example Portal",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Browser",
+                "correlationId": "00000000-0000-4000-8000-0000000000c10",
+                "conditionalAccessStatus": "success",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 10",
+                  "browser": "",
+                  "isCompliant": true,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [
+                      "Mfa"
+                    ],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ]
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b11",
+                "createdDateTime": "2026-12-09T09:30:00Z",
+                "userDisplayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a1",
+                "appId": "00000000-0000-4000-8000-0000000000e02",
+                "appDisplayName": "Example Portal",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Browser",
+                "correlationId": "00000000-0000-4000-8000-0000000000c11",
+                "conditionalAccessStatus": "success",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 10",
+                  "browser": "",
+                  "isCompliant": true,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [
+                      "Mfa"
+                    ],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ]
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b12",
+                "createdDateTime": "2026-12-09T09:30:00Z",
+                "userDisplayName": "Example User One",
+                "userPrincipalName": "user.one@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a1",
+                "appId": "00000000-0000-4000-8000-0000000000e04",
+                "appDisplayName": "Example Chat",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Mobile Apps and Desktop clients",
+                "correlationId": "00000000-0000-4000-8000-0000000000c12",
+                "conditionalAccessStatus": "success",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 10",
+                  "browser": "",
+                  "isCompliant": true,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [
+                      "Mfa"
+                    ],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ]
+              },
+              {
+                "id": "00000000-0000-4000-8000-0000000000b13",
+                "createdDateTime": "2026-12-09T09:30:00Z",
+                "userDisplayName": "Example User Three",
+                "userPrincipalName": "user.three@example.invalid",
+                "userId": "00000000-0000-4000-8000-0000000000a3",
+                "appId": "00000000-0000-4000-8000-0000000000e04",
+                "appDisplayName": "Example Chat",
+                "ipAddress": "203.0.113.10",
+                "clientAppUsed": "Mobile Apps and Desktop clients",
+                "correlationId": "00000000-0000-4000-8000-0000000000c13",
+                "conditionalAccessStatus": "success",
+                "isInteractive": true,
+                "riskDetail": "none",
+                "riskLevelAggregated": "none",
+                "riskLevelDuringSignIn": "none",
+                "riskState": "none",
+                "riskEventTypes_v2": [],
+                "resourceDisplayName": "Example resource",
+                "resourceId": "00000000-0000-4000-8000-0000000000d01",
+                "status": {
+                  "errorCode": 0,
+                  "failureReason": "Other.",
+                  "additionalDetails": null
+                },
+                "location": {
+                  "city": "",
+                  "state": "",
+                  "countryOrRegion": "",
+                  "geoCoordinates": null
+                },
+                "deviceDetail": {
+                  "deviceId": "",
+                  "displayName": "",
+                  "operatingSystem": "Windows 11",
+                  "browser": "",
+                  "isCompliant": true,
+                  "isManaged": true,
+                  "trustType": "Azure AD joined"
+                },
+                "appliedConditionalAccessPolicies": [
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f01",
+                    "displayName": "Require MFA for everyone",
+                    "result": "success",
+                    "enforcedGrantControls": [
+                      "Mfa"
+                    ],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f02",
+                    "displayName": "Block legacy authentication",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f03",
+                    "displayName": "Require a compliant device",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-0000000000f04",
+                    "displayName": "Require MFA for the admin portal",
+                    "result": "reportOnlyNotApplied",
+                    "enforcedGrantControls": [],
+                    "enforcedSessionControls": []
+                  }
+                ]
               }
             ]
           }
