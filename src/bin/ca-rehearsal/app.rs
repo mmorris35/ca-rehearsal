@@ -391,10 +391,12 @@ fn write_outputs(
     // per account class in details/ (an earlier run's class pages are removed first).
     let paged = report_pages(&report, Some(&rehearsal), deps.limits.max_page_bytes)
         .map_err(|e| CliError::Pages(e.to_string()))?;
-    output::write(dir, "report.html", &paged.report_html)?;
+    // details/ is prepared (and refused) before report.html is written, so a refused folder never
+    // leaves a summary whose links point at pages that were not written (review note N6).
     if !paged.pages.is_empty() || dir.join(DETAILS_DIR).exists() {
         output::prepare_details(dir, DETAILS_DIR, force)?;
     }
+    output::write(dir, "report.html", &paged.report_html)?;
     for p in &paged.pages {
         output::write(dir, &p.path, &p.html)?;
     }
@@ -405,7 +407,13 @@ fn write_outputs(
     // The page sizes, and the summary's bytes per section (review note N2).
     let _ = writeln!(
         deps.out,
-        "report.html {} bytes; {} class pages{}",
+        "page cap {} bytes ({}); report.html {} bytes; {} class pages{}",
+        deps.limits.max_page_bytes,
+        if deps.limits.max_page_bytes != Limits::from_data().max_page_bytes {
+            "--max-page-bytes"
+        } else {
+            "maxPageBytes, data/cli_limits.json"
+        },
         paged.report_html.len(),
         paged.pages.len(),
         paged

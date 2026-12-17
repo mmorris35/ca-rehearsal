@@ -58,20 +58,41 @@ pub struct ClassedOutcomes {
     pub traces: BTreeMap<String, Trace>,
 }
 
-/// A report holds an account whose id is [`THIS_ACCOUNT`].
+/// Why the classes could not be built, or expanded, without losing a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenCollision;
+pub enum ClassesError {
+    /// A report holds an account whose id is [`THIS_ACCOUNT`].
+    TokenCollision,
+    /// A row names a trace the report (or the classes) doesn't hold: refused, never skipped, so
+    /// no row is lost without anyone noticing (review note on #17).
+    MissingTrace {
+        account: String,
+        case_id: String,
+        trace: String,
+    },
+}
 
-impl std::fmt::Display for TokenCollision {
+impl std::fmt::Display for ClassesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "an account id equals the class token {THIS_ACCOUNT:?}: refused, classes would lose it"
-        )
+        match self {
+            ClassesError::TokenCollision => write!(
+                f,
+                "an account id equals the class token {THIS_ACCOUNT:?}: refused, classes would lose it"
+            ),
+            ClassesError::MissingTrace {
+                account,
+                case_id,
+                trace,
+            } => write!(
+                f,
+                "account {account}, case {case_id}: its row names trace {trace}, which is not in the \
+                 report; refused rather than drop the row"
+            ),
+        }
     }
 }
 
-impl std::error::Error for TokenCollision {}
+impl std::error::Error for ClassesError {}
 
 /// The trace with `from` swapped for `to` in the two identity fields, and nowhere else.
 pub fn swap_identity(trace: &Trace, from: &str, to: &str) -> Trace {
@@ -96,9 +117,9 @@ pub fn swap_identity(trace: &Trace, from: &str, to: &str) -> Trace {
 }
 
 /// The report's rows grouped into classes of accounts with identical (normalised) rows.
-pub fn account_classes(report: &CoverageReport) -> Result<ClassedOutcomes, TokenCollision> {
+pub fn account_classes(report: &CoverageReport) -> Result<ClassedOutcomes, ClassesError> {
     if report.users.iter().any(|u| u.id == THIS_ACCOUNT) {
-        return Err(TokenCollision);
+        return Err(ClassesError::TokenCollision);
     }
     // Each account's rows, in report order, with normalised traces.
     let mut order: Vec<&str> = Vec::new();
@@ -106,7 +127,11 @@ pub fn account_classes(report: &CoverageReport) -> Result<ClassedOutcomes, Token
     let mut traces: BTreeMap<String, Trace> = BTreeMap::new();
     for r in &report.outcomes {
         let Some(trace) = report.traces.get(&r.trace) else {
-            continue;
+            return Err(ClassesError::MissingTrace {
+                account: r.user_id.clone(),
+                case_id: r.case_id.clone(),
+                trace: r.trace.clone(),
+            });
         };
         let normal = swap_identity(trace, &r.user_id, THIS_ACCOUNT);
         let key = trace_key(&normal);
@@ -153,14 +178,20 @@ pub fn account_classes(report: &CoverageReport) -> Result<ClassedOutcomes, Token
 }
 
 /// Every member's rows and traces back, keyed as [`crate::coverage::coverage`] keys them.
-pub fn expand(c: &ClassedOutcomes) -> (Vec<OutcomeRow>, BTreeMap<String, Trace>) {
+pub fn expand(
+    c: &ClassedOutcomes,
+) -> Result<(Vec<OutcomeRow>, BTreeMap<String, Trace>), ClassesError> {
     let mut rows = Vec::new();
     let mut traces = BTreeMap::new();
     for class in &c.classes {
         for member in &class.members {
             for r in &class.rows {
                 let Some(normal) = c.traces.get(&r.trace) else {
-                    continue;
+                    return Err(ClassesError::MissingTrace {
+                        account: member.clone(),
+                        case_id: r.case_id.clone(),
+                        trace: r.trace.clone(),
+                    });
                 };
                 let trace = swap_identity(normal, THIS_ACCOUNT, member);
                 let key = trace_key(&trace);
@@ -177,7 +208,7 @@ pub fn expand(c: &ClassedOutcomes) -> (Vec<OutcomeRow>, BTreeMap<String, Trace>)
             }
         }
     }
-    (rows, traces)
+    Ok((rows, traces))
 }
 
 /// The report with one account per class (report paging design v4, C3): the class's first member,

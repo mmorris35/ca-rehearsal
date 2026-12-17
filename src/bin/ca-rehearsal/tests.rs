@@ -1987,3 +1987,70 @@ fn a_force_rerun_removes_the_previous_runs_class_pages() {
         "no class page from the earlier run is left"
     );
 }
+
+// Review N5 and N6: the run prints the page cap it used and where it came from; a refused details/
+// stops the run before report.html is written, so no summary links to pages that don't exist.
+#[test]
+fn the_run_names_its_page_cap_and_writes_no_summary_when_details_is_refused() {
+    let raw = fixture();
+    let mut net = FakeNet::new(Pages::from_snapshot(&raw));
+    let first = temp_dir("cap-first");
+    let run = run_live(&mut net, limits(), &first);
+    assert_eq!(run.code, 0);
+    assert!(
+        run.out.contains(&format!(
+            "page cap {} bytes (maxPageBytes, data/cli_limits.json)",
+            limits().max_page_bytes
+        )),
+        "{}",
+        run.out
+    );
+    let one_page = fs::read_to_string(first.join("report.html")).unwrap().len();
+    let mut idle = FakeNet::new(Pages::default());
+    let fp = first.display().to_string();
+    let paged = temp_dir("cap-paged");
+    let pp = paged.display().to_string();
+    let cap = (one_page - 1).to_string();
+    let run = run_cli(
+        &mut idle,
+        limits(),
+        &[
+            "replay",
+            fp.as_str(),
+            "--out",
+            pp.as_str(),
+            "--max-page-bytes",
+            cap.as_str(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(
+        run.out
+            .contains(&format!("page cap {cap} bytes (--max-page-bytes)")),
+        "{}",
+        run.out
+    );
+    // details/ is a file: refused, and report.html is never written.
+    let blocked = temp_dir("cap-blocked");
+    fs::create_dir_all(&blocked).unwrap();
+    fs::write(blocked.join("details"), "not a folder").unwrap();
+    let bp = blocked.display().to_string();
+    let run = run_cli(
+        &mut idle,
+        limits(),
+        &[
+            "replay",
+            fp.as_str(),
+            "--out",
+            bp.as_str(),
+            "--force",
+            "--max-page-bytes",
+            cap.as_str(),
+        ],
+    );
+    assert_ne!(run.code, 0);
+    assert!(
+        !blocked.join("report.html").exists(),
+        "no summary pointing at pages that were not written"
+    );
+}
