@@ -274,3 +274,30 @@ fn heatmap_cell_counts_sum_to_the_column_and_match_the_rows() {
         }
     }
 }
+
+// Review N4: a class page that would need more than 26 parts is refused by name, never lettered
+// past 'z'.
+#[test]
+fn more_than_twenty_six_parts_is_refused_by_name() {
+    let r = tenant();
+    let full = paged(&r, usize::MAX).report_html.len();
+    let mut refused = false;
+    for pct in (1..60).rev() {
+        match report_pages(&r, None, full * pct / 100) {
+            Ok(p) => assert!(p
+                .pages
+                .iter()
+                .all(|x| x.part.is_none_or(|c| c.is_ascii_lowercase()))),
+            Err(ca_rehearsal::pages::PageError::TooManyParts { class_id }) => {
+                assert!(class_id.starts_with('c'));
+                refused = true;
+                break;
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(
+        refused,
+        "some cap needs more than 26 parts for this tenant (37 cases)"
+    );
+}

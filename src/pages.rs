@@ -55,6 +55,10 @@ pub enum PageError {
         max: usize,
     },
     Classes(String),
+    /// A class page cut into more than 26 parts (a to z): refused by name rather than run past 'z'.
+    TooManyParts {
+        class_id: String,
+    },
 }
 
 impl std::fmt::Display for PageError {
@@ -76,6 +80,11 @@ impl std::fmt::Display for PageError {
                  maxPageBytes {max}; refused"
             ),
             PageError::Classes(m) => write!(f, "account classes: {m}"),
+            PageError::TooManyParts { class_id } => write!(
+                f,
+                "class {class_id}'s page would need more than 26 parts (a to z) under maxPageBytes; \
+                 refused"
+            ),
         }
     }
 }
@@ -184,7 +193,12 @@ fn class_pages(
             len /= 2;
         }
         start += len;
-        part = part.checked_add(1).unwrap_or(part);
+        if start < all.len() && part == b'z' {
+            return Err(PageError::TooManyParts {
+                class_id: class.id.clone(),
+            });
+        }
+        part += 1;
     }
     Ok(out)
 }

@@ -1129,7 +1129,7 @@ fn account_classes_expand_back_to_every_accounts_rows_and_traces() {
         }
     }
     // Lossless: the expansion equals coverage()'s rows and traces.
-    let (rows, traces) = expand(&c);
+    let (rows, traces) = expand(&c).unwrap();
     let key = |o: &ca_rehearsal::coverage::OutcomeRow| {
         (o.user_id.clone(), o.case_id.clone(), o.activated)
     };
@@ -1148,7 +1148,7 @@ fn account_classes_expand_back_to_every_accounts_rows_and_traces() {
         &snap,
         &parse_cases(&fs::read_to_string(dir.join("coverage-cases.toml")).unwrap()).unwrap(),
     );
-    let (rows, traces) = expand(&account_classes(&r).unwrap());
+    let (rows, traces) = expand(&account_classes(&r).unwrap()).unwrap();
     assert_eq!((rows.len(), traces), (r.outcomes.len(), r.traces));
 }
 
@@ -1201,4 +1201,35 @@ fn fifty_identical_accounts_cost_the_page_one_class_not_fifty_rows() {
         one.len(),
         fifty.len()
     );
+}
+
+// Review note on #17: a row whose trace is missing is refused by name, never skipped, in both the
+// classing and the expansion.
+#[test]
+fn a_row_whose_trace_is_missing_is_refused_not_dropped() {
+    use ca_rehearsal::classes::{account_classes, expand, ClassesError};
+    let s = snapshot(
+        vec![policy(
+            P1,
+            "MFA",
+            json!({"includeUsers": ["All"]}),
+            &["mfa"],
+        )],
+        vec![user(U1, "Avery One"), user(U2, "Blake Two")],
+        json!({}),
+    );
+    let mut r = run(&s, &cases(BROWSER_CASE));
+    let mut classed = account_classes(&r).unwrap();
+    let key = classed.classes[0].rows[0].trace.clone();
+    classed.traces.remove(&key);
+    assert!(matches!(
+        expand(&classed),
+        Err(ClassesError::MissingTrace { .. })
+    ));
+    let gone = r.outcomes[0].trace.clone();
+    r.traces.remove(&gone);
+    match account_classes(&r) {
+        Err(e @ ClassesError::MissingTrace { .. }) => assert!(e.to_string().contains(&gone)),
+        other => panic!("{other:?}"),
+    }
 }
