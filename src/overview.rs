@@ -599,14 +599,23 @@ pub fn heatmap(report: &CoverageReport) -> Heatmap {
                 .iter()
                 .map(|g| {
                     let mut worst: Option<(&Swatch, String)> = None;
-                    let mut detail = Vec::new();
+                    // Report paging C2 delta D2: the cell says how many of the column's cases end
+                    // each way (worst first), never every case: the class page lists those.
+                    let mut counts: Vec<(u8, &str, usize)> = Vec::new();
+                    let mut count = |rank: u8, label: &'static str| match counts
+                        .iter_mut()
+                        .find(|c| c.1 == label)
+                    {
+                        Some(c) => c.2 += 1,
+                        None => counts.push((rank, label, 1)),
+                    };
                     for case_id in &g.case_ids {
                         let Some(r) = at_rest.get(&(u.id.as_str(), case_id.as_str())) else {
-                            detail.push(format!("{case_id}: no row"));
+                            count(u8::MAX, "no row");
                             continue;
                         };
                         let sw = outcome_swatch(&r.outcome, &r.can_be_met);
-                        detail.push(format!("{case_id}: {}", sw.label));
+                        count(sw.rank, sw.label);
                         let better = match &worst {
                             None => true,
                             Some((w, _)) => sw.rank < w.rank,
@@ -615,6 +624,9 @@ pub fn heatmap(report: &CoverageReport) -> Heatmap {
                             worst = Some((sw, case_id.clone()));
                         }
                     }
+                    counts.sort_by_key(|c| c.0);
+                    let detail: Vec<String> =
+                        counts.iter().map(|(_, l, n)| format!("{l}: {n}")).collect();
                     let (sw, case_id) = worst.unwrap_or((swatch("notEvaluated"), String::new()));
                     HeatCell {
                         key: sw.key,

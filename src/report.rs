@@ -777,77 +777,80 @@ const SCRIPT: &str = r##"(function () {
     });
     cov.outcomes = all;
   }
-  var LIMIT = 2000;
-  var fOutcome = byId("f-outcome"), fPolicy = byId("f-policy"), fUser = byId("f-user"), fState = byId("f-state");
-  cov.policies.forEach(function (p) {
-    var o = el("option", p.label);
-    o.value = p.id;
-    fPolicy.appendChild(o);
-  });
-  // A select value is "field=value" (or "field=a|b"): the row's field must equal one value. The
-  // fields and values come from the page the library wrote, never from this script.
-  function fieldFilter(value) {
-    if (!value) { return function () { return true; }; }
-    var at = value.indexOf("="), f = value.slice(0, at), vs = value.slice(at + 1).split("|");
-    return function (r) { return vs.indexOf(String(r[f])) >= 0; };
-  }
-  var OUT_COLS = ["user", "name", "account", "caseId", "row", "outcome", "canBeMet", "listedException", "traceShort"];
-  var MAT_COLS = ["user", "name", "account", "policy", "column", "state", "atRest", "activated"];
-  var ostate = { column: null, dir: null }, mstate = { column: null, dir: null };
-  var otable = byId("outcomes-body").parentNode, mtable = byId("matrix-body").parentNode;
-  function traceTable(key) {
-    var t = cov.traces[key], box = el("div");
-    if (!t) { return el("div", "trace " + key + " is not in this report"); }
-    box.appendChild(el("div", "trace " + key));
-    box.appendChild(el("div", t.combination));
-    var table = el("table");
-    table.appendChild(row(["policy", "id", "state", "counted", "user scope", "result"]));
-    t.policies.forEach(function (p) {
-      table.appendChild(row([p.policy, p.id, p.state, p.counted, p.scope, p.result]));
+  // The Details tables (absent on a paged report's summary, whose rows are on the class pages).
+  if (byId("outcomes-body")) {
+    var LIMIT = 2000;
+    var fOutcome = byId("f-outcome"), fPolicy = byId("f-policy"), fUser = byId("f-user"), fState = byId("f-state");
+    cov.policies.forEach(function (p) {
+      var o = el("option", p.label);
+      o.value = p.id;
+      fPolicy.appendChild(o);
     });
-    box.appendChild(table);
-    box.appendChild(pairs(["combined", "can be met", "alternative"], [t.outcome, t.canBeMet, t.alternative]));
-    return box;
-  }
-  function render() {
-    var text = fUser.value.trim().toLowerCase();
-    var outcomeOk = fieldFilter(fOutcome.value), stateOk = fieldFilter(fState.value), policy = fPolicy.value;
-    var body = byId("outcomes-body");
-    body.textContent = "";
-    var shown = 0, matched = 0;
-    sorted(cov.outcomes, ostate, function (r, i) { return r[OUT_COLS[i]]; }).forEach(function (r) {
-      if (!matches(text, [r.user, r.name, r.userId])) { return; }
-      if (!outcomeOk(r)) { return; }
-      if (policy && r.applies.indexOf(policy) < 0) { return; }
-      matched += 1;
-      if (shown >= LIMIT) { return; }
-      shown += 1;
-      var tr = row(OUT_COLS.map(function (c) { return r[c]; }), "pick");
-      tr.addEventListener("click", function () {
-        toggleDetail(tr, function () { return traceTable(r.trace); }, OUT_COLS.length);
+    // A select value is "field=value" (or "field=a|b"): the row's field must equal one value. The
+    // fields and values come from the page the library wrote, never from this script.
+    function fieldFilter(value) {
+      if (!value) { return function () { return true; }; }
+      var at = value.indexOf("="), f = value.slice(0, at), vs = value.slice(at + 1).split("|");
+      return function (r) { return vs.indexOf(String(r[f])) >= 0; };
+    }
+    var OUT_COLS = ["user", "name", "account", "caseId", "row", "outcome", "canBeMet", "listedException", "traceShort"];
+    var MAT_COLS = ["user", "name", "account", "policy", "column", "state", "atRest", "activated"];
+    var ostate = { column: null, dir: null }, mstate = { column: null, dir: null };
+    var otable = byId("outcomes-body").parentNode, mtable = byId("matrix-body").parentNode;
+    function traceTable(key) {
+      var t = cov.traces[key], box = el("div");
+      if (!t) { return el("div", "trace " + key + " is not in this report"); }
+      box.appendChild(el("div", "trace " + key));
+      box.appendChild(el("div", t.combination));
+      var table = el("table");
+      table.appendChild(row(["policy", "id", "state", "counted", "user scope", "result"]));
+      t.policies.forEach(function (p) {
+        table.appendChild(row([p.policy, p.id, p.state, p.counted, p.scope, p.result]));
       });
-      body.appendChild(tr);
-    });
-    byId("outcomes-count").textContent = matched + " rows match; " + shown + " shown (the CSV holds every row)";
-    var mbody = byId("matrix-body");
-    mbody.textContent = "";
-    var mshown = 0, mmatched = 0;
-    sorted(cov.matrix, mstate, function (r, i) { return r[MAT_COLS[i]]; }).forEach(function (m) {
-      if (!matches(text, [m.user, m.name, m.userId])) { return; }
-      if (policy && m.policyId !== policy) { return; }
-      if (!stateOk(m)) { return; }
-      mmatched += 1;
-      if (mshown >= LIMIT) { return; }
-      mshown += 1;
-      mbody.appendChild(row(MAT_COLS.map(function (c) { return m[c]; })));
-    });
-    byId("matrix-count").textContent = mmatched + " cells match; " + mshown + " shown (the CSV holds every cell)";
+      box.appendChild(table);
+      box.appendChild(pairs(["combined", "can be met", "alternative"], [t.outcome, t.canBeMet, t.alternative]));
+      return box;
+    }
+    function render() {
+      var text = fUser.value.trim().toLowerCase();
+      var outcomeOk = fieldFilter(fOutcome.value), stateOk = fieldFilter(fState.value), policy = fPolicy.value;
+      var body = byId("outcomes-body");
+      body.textContent = "";
+      var shown = 0, matched = 0;
+      sorted(cov.outcomes, ostate, function (r, i) { return r[OUT_COLS[i]]; }).forEach(function (r) {
+        if (!matches(text, [r.user, r.name, r.userId])) { return; }
+        if (!outcomeOk(r)) { return; }
+        if (policy && r.applies.indexOf(policy) < 0) { return; }
+        matched += 1;
+        if (shown >= LIMIT) { return; }
+        shown += 1;
+        var tr = row(OUT_COLS.map(function (c) { return r[c]; }), "pick");
+        tr.addEventListener("click", function () {
+          toggleDetail(tr, function () { return traceTable(r.trace); }, OUT_COLS.length);
+        });
+        body.appendChild(tr);
+      });
+      byId("outcomes-count").textContent = matched + " rows match; " + shown + " shown (the CSV holds every row)";
+      var mbody = byId("matrix-body");
+      mbody.textContent = "";
+      var mshown = 0, mmatched = 0;
+      sorted(cov.matrix, mstate, function (r, i) { return r[MAT_COLS[i]]; }).forEach(function (m) {
+        if (!matches(text, [m.user, m.name, m.userId])) { return; }
+        if (policy && m.policyId !== policy) { return; }
+        if (!stateOk(m)) { return; }
+        mmatched += 1;
+        if (mshown >= LIMIT) { return; }
+        mshown += 1;
+        mbody.appendChild(row(MAT_COLS.map(function (c) { return m[c]; })));
+      });
+      byId("matrix-count").textContent = mmatched + " cells match; " + mshown + " shown (the CSV holds every cell)";
+    }
+    sortable(otable, ostate, render);
+    sortable(mtable, mstate, render);
+    [fOutcome, fPolicy, fState].forEach(function (f) { f.addEventListener("change", render); });
+    fUser.addEventListener("input", render);
+    render();
   }
-  sortable(otable, ostate, render);
-  sortable(mtable, mstate, render);
-  [fOutcome, fPolicy, fState].forEach(function (f) { f.addEventListener("change", render); });
-  fUser.addEventListener("input", render);
-  render();
   // ---- The overview: the boards are all pre-rendered by the library; this only picks which
   // one is visible for the selected account and case, and refills the case list for an account.
   var ov = cov.overview;
@@ -894,6 +897,19 @@ const SCRIPT: &str = r##"(function () {
       td.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickCell(td); } });
     });
     showBoard();
+    // A link from the summary page names a board (#board-N): open it.
+    var hashBoard = /^#board-(\d+)$/.exec(window.location.hash);
+    if (hashBoard) {
+      var hit = null;
+      cov.outcomes.forEach(function (r) { if (!hit && r.board === hashBoard[1]) { hit = r; } });
+      if (hit) {
+        pUser.value = hit.userId;
+        fillCases(hit.caseId + "|" + hit.row);
+        showBoard();
+        var hp = byId("ov-pachinko").parentNode;
+        if (hp && hp.id) { selectPanel(hp.id); }
+      }
+    }
   }
 })();"##;
 
@@ -1176,6 +1192,29 @@ pub fn report_html_with_rehearsal(
 }
 
 fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> String {
+    report_page_mode(report, rehearsal, &PageMode::Full).0
+}
+
+/// What one HTML page of the report holds (report paging design v4, C2 delta keyed b0cab5b2).
+pub enum PageMode<'a> {
+    /// Everything on one page (a report under the page cap).
+    Full,
+    /// report.html when the report is paged: every tab but the rows, the traces and the boards;
+    /// the heatmap cells link to the class pages and the Details tab ends with the index.
+    Summary {
+        index: &'a str,
+        links: &'a BTreeMap<(String, String), String>,
+    },
+    /// One class's page: its rows, traces and boards; the first tab says what the page is.
+    Class { note: &'a str },
+}
+
+/// One page and its board index (`trace|caseId` to the board number on that page).
+pub fn report_page_mode(
+    report: &CoverageReport,
+    rehearsal: Option<&RehearsalReport>,
+    mode: &PageMode,
+) -> (String, BTreeMap<String, usize>) {
     let h = &report.header;
     let mut s = String::new();
     s.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
@@ -1196,25 +1235,56 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
         ov.heatmap = per_class.heatmap;
         ov.pachinko = per_class.pachinko;
     }
-    let parts = overview_parts(&ov, rep.as_ref().unwrap_or(report));
+    let board_index = ov.pachinko.index.clone();
+    let mut parts = match mode {
+        PageMode::Summary { links, .. } => {
+            overview_parts_linked(&ov, rep.as_ref().unwrap_or(report), Some(links))
+        }
+        _ => overview_parts(&ov, rep.as_ref().unwrap_or(report)),
+    };
+    if let PageMode::Summary { .. } = mode {
+        parts.pachinko =
+            "<section class=\"ov\" id=\"ov-pachinko\"><h2>Pachinko: one sign-in through \
+             every policy</h2>\n<p class=\"lead\">This report is split into pages: each class of \
+             accounts has its own page with its boards. Open one from the index at the end of the \
+             Details tab, or click a heatmap cell.</p>\n</section>\n"
+                .to_string();
+        ov.pachinko.boards.clear();
+        ov.pachinko.index.clear();
+    }
     s.push_str("<h1>Pachinko \u{2014} CA Rehearsal</h1>\n");
     s.push_str(&tab_bar());
-    // (1) Fixes, the default tab.
-    s.push_str(&panel_open(TABS[0]));
-    s.push_str(&fixes_html(&ov.fixes));
-    s.push_str("</section>\n");
-    // (2) Before / After: one row per observed sign-in path, both endings.
-    s.push_str(&panel_open(TABS[1]));
-    s.push_str(&before_after_html(&ov.before_after));
-    s.push_str("</section>\n");
-    // (3) People: one person at a time, one tile per observed path.
-    s.push_str(&panel_open(TABS[2]));
-    s.push_str(&people_html(&ov.people));
-    s.push_str("</section>\n");
-    // (4) Policies.
-    s.push_str(&panel_open(TABS[3]));
-    s.push_str(&policies_html(rehearsal.map(|_| ov.policies.as_slice())));
-    s.push_str("</section>\n");
+    // (1) to (4): Fixes, Before / After, People, Policies. A class page names itself in the first
+    // and points to report.html for the others, which are the whole tenant's.
+    let elsewhere = "<p class=\"lead\">This tab is the whole tenant's: see \
+         <a href=\"../report.html\">report.html</a>.</p>\n";
+    if let PageMode::Class { note } = mode {
+        s.push_str(&panel_open(TABS[0]));
+        s.push_str(note);
+        s.push_str("</section>\n");
+        for tab in &TABS[1..4] {
+            s.push_str(&panel_open(*tab));
+            s.push_str(elsewhere);
+            s.push_str("</section>\n");
+        }
+    } else {
+        // (1) Fixes, the default tab.
+        s.push_str(&panel_open(TABS[0]));
+        s.push_str(&fixes_html(&ov.fixes));
+        s.push_str("</section>\n");
+        // (2) Before / After: one row per observed sign-in path, both endings.
+        s.push_str(&panel_open(TABS[1]));
+        s.push_str(&before_after_html(&ov.before_after));
+        s.push_str("</section>\n");
+        // (3) People: one person at a time, one tile per observed path.
+        s.push_str(&panel_open(TABS[2]));
+        s.push_str(&people_html(&ov.people));
+        s.push_str("</section>\n");
+        // (4) Policies.
+        s.push_str(&panel_open(TABS[3]));
+        s.push_str(&policies_html(rehearsal.map(|_| ov.policies.as_slice())));
+        s.push_str("</section>\n");
+    }
     // (5) Pachinko: today's boards and pickers, unchanged.
     s.push_str(&panel_open(TABS[4]));
     s.push_str(&parts.pachinko);
@@ -1397,6 +1467,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     .iter()
     .map(|(st, text)| (format!("stateKey={}", state_key(st)), *text))
     .collect();
+    let tables_start = s.len();
     s.push_str("<h2>Filter</h2>\n<div class=\"filters\">");
     s.push_str(&select("f-outcome", "outcome", &outcome_options, true));
     s.push_str(
@@ -1423,6 +1494,11 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
          <th>state</th><th>at rest</th><th>activated</th>\
          </tr></thead>\n<tbody id=\"matrix-body\"></tbody>\n</table>\n",
     );
+    if let PageMode::Summary { index, .. } = mode {
+        // The rows live on the class pages; the summary ends with their index.
+        s.truncate(tables_start);
+        s.push_str(index);
+    }
     s.push_str("</section>\n");
     // The data: report.json as the command line writes it, and the coverage view, each in a
     // non-executable JSON script element, escaped so no value can close the element.
@@ -1441,6 +1517,12 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
         view["matrix"] = coverage_view(&no_rows)["matrix"].take();
         view["classes"] = class_members_view(report, c);
     }
+    if let PageMode::Summary { .. } = mode {
+        view["outcomes"] = json!([]);
+        view["matrix"] = json!([]);
+        view["traces"] = json!({});
+        view["classes"] = json!([]);
+    }
     view["overview"] = serde_json::to_value(&ov).unwrap_or_default();
     let view = view.to_string();
     s.push_str("<script type=\"application/json\" id=\"coverage-data\">");
@@ -1448,7 +1530,7 @@ fn report_page(report: &CoverageReport, rehearsal: Option<&RehearsalReport>) -> 
     s.push_str("</script>\n<script>");
     s.push_str(SCRIPT);
     s.push_str("</script>\n</body>\n</html>\n");
-    s
+    (s, board_index)
 }
 
 /// Each class's members, keyed by the account that stands for the class in the rows ("rep").
@@ -2219,6 +2301,16 @@ pub struct OverviewParts {
 }
 
 pub fn overview_parts(ov: &Overview, report: &CoverageReport) -> OverviewParts {
+    overview_parts_linked(ov, report, None)
+}
+
+/// [`overview_parts`], with each heatmap cell that has a link (by account id and case id) drawn as a
+/// plain link to it (the summary page's cells open their class page's board).
+pub fn overview_parts_linked(
+    ov: &Overview,
+    report: &CoverageReport,
+    links: Option<&BTreeMap<(String, String), String>>,
+) -> OverviewParts {
     let mut s = String::new();
     // (1) The headline card.
     let h = &ov.headline;
@@ -2306,15 +2398,22 @@ pub fn overview_parts(ov: &Overview, report: &CoverageReport) -> OverviewParts {
             html_escape(&r.user)
         ));
         for c in &r.cells {
+            let inner = format!(
+                "<span aria-hidden=\"true\">{}</span> {}",
+                html_escape(c.symbol),
+                html_escape(c.short)
+            );
+            let inner = match links.and_then(|l| l.get(&(r.user_id.clone(), c.case_id.clone()))) {
+                Some(href) => format!("<a href=\"{}\">{inner}</a>", html_escape(href)),
+                None => inner,
+            };
             s.push_str(&format!(
                 "<td class=\"oc oc-{}\" tabindex=\"0\" data-user=\"{}\" data-case=\"{}\" \
-                 title=\"{}\"><span aria-hidden=\"true\">{}</span> {}</td>",
+                 title=\"{}\">{inner}</td>",
                 c.key,
                 html_escape(&r.user_id),
                 html_escape(&c.case_id),
                 html_escape(&format!("{}\n{}", c.label, c.detail)),
-                html_escape(c.symbol),
-                html_escape(c.short)
             ));
         }
         s.push_str("</tr>\n");

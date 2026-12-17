@@ -12,6 +12,7 @@ Usage:
   ca-rehearsal coverage --out <folder> [--tenant <tenant>] [--cloud <cloud>] [--device-code]
                         [--client-id <id>] [--exceptions <file>] [--force]
   ca-rehearsal replay <snapshot-folder> --out <folder> [--exceptions <file>] [--force]
+                      [--max-page-bytes <n>]
   ca-rehearsal --help
 
 coverage   signs you in with your own account (a browser on this computer, or --device-code),
@@ -29,6 +30,8 @@ replay     re-runs the analysis from the snapshot.json in <snapshot-folder>, wit
                Microsoft Graph Command Line Tools (for organizations that block it).
 --exceptions   a file of object ids you mark as intended exceptions, one per line (# comments).
 --force        write into an existing folder that is not empty.
+--max-page-bytes  (replay) the largest HTML page, instead of maxPageBytes in data/cli_limits.json;
+               a bigger report is split into report.html and details/class-*.html pages.
 --expand-outcomes  write outcomes.csv and traces.json one row per account, as before schema 4
                (by default, accounts with identical rows share one class: account-classes.csv).
 
@@ -66,6 +69,8 @@ pub struct ReplayArgs {
     pub out: PathBuf,
     pub exceptions: Option<PathBuf>,
     pub force: bool,
+    /// Overrides maxPageBytes of data/cli_limits.json for this replay.
+    pub max_page_bytes: Option<usize>,
     /// Write outcomes.csv and traces.json one row per account (schema 3's shape) instead of per class.
     pub expand_outcomes: bool,
 }
@@ -196,7 +201,7 @@ fn live(args: &[String]) -> Result<Command, String> {
 fn replay(args: &[String]) -> Result<Command, String> {
     let mut p = options(
         args,
-        &["--out", "--exceptions"],
+        &["--out", "--exceptions", "--max-page-bytes"],
         &["--force", "--expand-outcomes"],
     )?;
     let [snapshot] = p.positional.as_slice() else {
@@ -204,11 +209,23 @@ fn replay(args: &[String]) -> Result<Command, String> {
     };
     let snapshot = PathBuf::from(snapshot);
     let out = p.values.remove("--out").ok_or("--out is required")?;
+    let max_page_bytes = match p.values.remove("--max-page-bytes") {
+        None => None,
+        Some(v) => match v.parse::<usize>() {
+            Ok(n) if n > 0 => Some(n),
+            _ => {
+                return Err(format!(
+                    "--max-page-bytes must be a positive number of bytes, not {v:?}"
+                ))
+            }
+        },
+    };
     Ok(Command::Replay(ReplayArgs {
         snapshot,
         out: PathBuf::from(out),
         exceptions: p.values.remove("--exceptions").map(PathBuf::from),
         force: p.flags.contains("--force"),
+        max_page_bytes,
         expand_outcomes: p.flags.contains("--expand-outcomes"),
     }))
 }

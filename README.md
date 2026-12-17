@@ -233,6 +233,15 @@ the page's script filters, sorts and expands those rows and never derives a valu
 Content-Security-Policy pins the one inline script and the one inline style by hash. With
 scripts off, the static tables still render, and the CSV files hold every row.
 
+A large tenant's report is split into pages (over `maxPageBytes` in `data/cli_limits.json`, 8 MB):
+open report.html as always. It holds every tab but the rows; the Details tab ends with an index of
+`details/class-NNN.html` pages, one per class of accounts with the same outcome in every case, each
+holding that class's rows, traces and Pachinko boards. A heatmap cell links to its class page's
+board. Every page is self-contained under the same policy and links to the others with plain links.
+The HTML can't filter across classes; the CSV files hold every row. `outcomes.csv` is one row per
+class and case (`account-classes.csv` names the members); `--expand-outcomes` writes one row per
+account. Hand off the whole folder, `details/` included.
+
 The page is six tabs. With scripts off there are no tabs: every section is on the page in
 order under its own heading. The keyboard works on the tab bar (arrow keys, Home, End).
 

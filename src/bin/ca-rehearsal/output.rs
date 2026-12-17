@@ -84,6 +84,35 @@ pub fn prepare(dir: &Path, force: bool) -> Result<(), OutputError> {
     set_mode(dir, 0o700)
 }
 
+/// The class-page folder inside the output folder: created 0700 when absent; refused when it is a
+/// symlink or not a folder. With `force`, the class pages an earlier run wrote there
+/// (`class-*.html`, the only names the tool writes in it) are removed first, so a folder never
+/// carries another run's rows; any other file is left alone.
+pub fn prepare_details(dir: &Path, sub: &str, force: bool) -> Result<(), OutputError> {
+    let d = dir.join(sub);
+    match fs::symlink_metadata(&d) {
+        Ok(m) => {
+            if !m.is_dir() {
+                return Err(OutputError::NotAFolder(d));
+            }
+            if force {
+                for e in fs::read_dir(&d).map_err(|e| io_error(&d, e))?.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let ours = name.starts_with("class-") && name.ends_with(".html");
+                    if ours && e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                        fs::remove_file(e.path()).map_err(|err| io_error(&e.path(), err))?;
+                    }
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            create_folder(&d).map_err(|e| io_error(&d, e))?;
+        }
+        Err(e) => return Err(io_error(&d, e)),
+    }
+    set_mode(&d, 0o700)
+}
+
 /// Writes one file (0600 on Unix), replacing a plain file of the same name.
 pub fn write(dir: &Path, name: &str, text: &str) -> Result<(), OutputError> {
     let path = dir.join(name);
